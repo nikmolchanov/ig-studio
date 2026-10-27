@@ -1,0 +1,192 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import request from "supertest";
+import { describe, expect, it } from "vitest";
+import type { Spawn } from "../src/ai/runner.ts";
+import { createContext } from "../src/server/context.ts";
+import { createApp } from "../src/server/app.ts";
+import { parseSkillMeta } from "../src/server/skills.ts";
+
+const now = new Date("2026-10-27T12:00:00Z");
+
+const silentSpawn: Spawn = () => {
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+  setImmediate(() => {
+    child.stdout.end(
+      ['{"type":"system","subtype":"init","session_id":"s1"}', '{"type":"result","is_error":false,"result":"Готово"}'].join("\n") + "\n",
+    );
+    child.stderr.end();
+    setImmediate(() => child.emit("close", 0));
+  });
+  return child;
+};
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+  const ctx = createContext({
+    dataDir: dir,
+    dbPath: ":memory:",
+    pluginDir: join(import.meta.dirname, "../vendor/instagram-agent"),
+    voicePath: join(dir, "voice.md"),
+    claudeBin: "claude",
+    now: () => now,
+    spawn: silentSpawn,
+  });
+  return { app: createApp(ctx), ctx, dir };
+}
+
+describe("status and settings", () => {
+  it("runs in demo mode without a token", async () => {
+    const { app } = setup();
+    const res = await request(app).get("/api/status").expect(200);
+    expect(res.body).toMatchObject({ live: false, username: "demo.creator" });
+  });
+
+  it("stores a token but never sends it back", async () => {
+    const { app, ctx } = setup();
+    await request(app).put("/api/settings").send({ token: "SECRET", language: "English" }).expect(200);
+    const res = await request(app).get("/api/settings").expect(200);
+    expect(res.body).toMatchObject({ hasToken: true, language: "English" });
+    expect(JSON.stringify(res.body)).not.toContain("SECRET");
+    expect(ctx.source().live).toBe(true);
+  });
+
+  it("rejects settings of the wrong type", async () => {
+    const { app } = setup();
+    const res = await request(app).put("/api/settings").send({ token: 5 }).expect(400);
+    expect(res.body.error).toBeTruthy();
+  });
+});
+
+describe("account data", () => {
+  it("returns an overview with ranked posts and best times, and records today's follower count", async () => {
+    const { app, ctx } = setup();
+    const res = await request(app).get("/api/overview").expect(200);
+    expect(res.body.profile.username).toBe("demo.creator");
+    expect(res.body.topPosts.length).toBeGreaterThan(0);
+    expect(res.body.topPosts[0].multiple).toBeGreaterThanOrEqual(res.body.topPosts.at(-1).multiple);
+    expect(res.body.bestTimes.length).toBeGreaterThan(0);
+    expect(res.body.followersDaily).toHaveLength(30);
+    expect(ctx.store.followerHistory()).toEqual([{ date: "2026-10-27", value: 12480 }]);
+  });
+
+  it("lists posts newest first with their insights", async () => {
+    const { app } = setup();
+    const res = await request(app).get("/api/posts?limit=5").expect(200);
+    expect(res.body).toHaveLength(5);
+    expect(res.body[0].post.id).toBe("demo-1");
+    expect(res.body[0].insights.reach).toBeGreaterThan(0);
+  });
+
+  it("replies to a comment and hides another", async () => {
+    const { app } = setup();
+    const comments = (await request(app).get("/api/posts/demo-1/comments").expect(200)).body;
+    await request(app).post(`/api/comments/${comments[0].id}/reply`).send({ text: "Спасибо!" }).expect(200);
+    await request(app).post(`/api/comments/${comments[1].id}/hide`).send({ hidden: true }).expect(200);
+    const after = (await request(app).get("/api/posts/demo-1/comments").expect(200)).body;
+    expect(after[0].replies.at(-1).text).toBe("Спасибо!");
+    expect(after[1].hidden).toBe(true);
+  });
+
+  it("refuses an empty reply", async () => {
+    const { app } = setup();
+    await request(app).post("/api/comments/x/reply").send({ text: "  " }).expect(400);
+  });
+
+  it("lists recent comments across posts, newest first", async () => {
+    const { app } = setup();
+    const res = await request(app).get("/api/comments/recent").expect(200);
+    expect(res.body.length).toBeGreaterThan(3);
+    expect(res.body[0].comment.postedAt >= res.body[1].comment.postedAt).toBe(true);
+    expect(res.body[0].post.id).toBeTruthy();
+  });
+});
+
+describe("publishing", () => {
+  it("publishes an image now", async () => {
+    const { app } = setup();
+    const res = await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "image", imageUrl: "https://x/y.jpg", caption: "hi" } })
+      .expect(200);
+    expect(res.body.state.status).toBe("published");
+  });
+
+  it("schedules a post for later and lets it be cancelled", async () => {
+    const { app } = setup();
+    const res = await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "image", imageUrl: "https://x/y.jpg", caption: "" }, dueAt: "2026-11-01T10:00:00Z" })
+      .expect(200);
+    expect(res.body.state.status).toBe("scheduled");
+    expect((await request(app).get("/api/schedule")).body).toHaveLength(1);
+    await request(app).delete(`/api/schedule/${res.body.id}`).expect(200);
+    expect((await request(app).get("/api/schedule")).body).toHaveLength(0);
+  });
+
+  it("uploads a video and publishes it as a reel from the uploads folder", async () => {
+    const { app } = setup();
+    const up = await request(app).post("/api/uploads").attach("file", Buffer.from("fake"), "clip.mp4").expect(200);
+    expect(up.body.name).toMatch(/clip\.mp4$/);
+    const res = await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "reel", videoFile: up.body.name, caption: "", shareToFeed: true } })
+      .expect(200);
+    expect(res.body.request.videoFile).toContain("uploads");
+    expect(res.body.state.status).toBe("published");
+  });
+
+  it("rejects a reel file outside the uploads folder and a malformed request", async () => {
+    const { app } = setup();
+    await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "reel", videoFile: "../../etc/passwd", caption: "", shareToFeed: true } })
+      .expect(400);
+    await request(app).post("/api/publish").send({ request: { kind: "image" } }).expect(400);
+  });
+});
+
+describe("skills, AI and voice", () => {
+  it("lists the 13 instagram-agent skills with descriptions", async () => {
+    const { app } = setup();
+    const res = await request(app).get("/api/skills").expect(200);
+    expect(res.body).toHaveLength(13);
+    expect(res.body.find((s: { id: string }) => s.id === "ig-caption").description).toMatch(/caption/i);
+  });
+
+  it("streams a skill run and stores it", async () => {
+    const { app } = setup();
+    const res = await request(app).post("/api/ai/runs").send({ skill: "ig-caption", request: "Рилс", includeAccount: true }).expect(200);
+    expect(res.text).toContain("event: session");
+    expect(res.text).toContain("event: done");
+    const runs = (await request(app).get("/api/ai/runs").expect(200)).body;
+    expect(runs[0].turns.at(-1).text).toBe("Готово");
+    await request(app).post(`/api/ai/runs/${runs[0].id}/messages`).send({ message: "короче" }).expect(200);
+    expect((await request(app).get(`/api/ai/runs/${runs[0].id}`)).body.turns).toHaveLength(4);
+  });
+
+  it("rejects an unknown skill", async () => {
+    const { app } = setup();
+    await request(app).post("/api/ai/runs").send({ skill: "ig-hack", request: "x" }).expect(400);
+  });
+
+  it("serves the voice template until the user saves their own", async () => {
+    const { app, ctx } = setup();
+    const first = await request(app).get("/api/voice").expect(200);
+    expect(first.body).toMatchObject({ exists: false });
+    expect(first.body.content).toContain("voice.md");
+    await request(app).put("/api/voice").send({ content: "# Я" }).expect(200);
+    expect(readFileSync(ctx.config.voicePath, "utf8")).toBe("# Я");
+    expect((await request(app).get("/api/voice")).body).toMatchObject({ exists: true, content: "# Я" });
+  });
+});
+
+describe("parseSkillMeta", () => {
+  it("reads a folded description from the frontmatter", () => {
+    const text = "---\nname: ig-x\ndescription: >-\n  First line\n  second line.\n---\n# body";
+    expect(parseSkillMeta(text)).toEqual({ name: "ig-x", description: "First line second line." });
+  });
+});

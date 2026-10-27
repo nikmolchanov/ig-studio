@@ -1,0 +1,270 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import express, { type ErrorRequestHandler, type Response } from "express";
+import multer from "multer";
+import { z, ZodError } from "zod";
+import { describeAccount, describeComments } from "../ai/prompt.ts";
+import type { StreamEvent } from "../ai/stream.ts";
+import { bestTimes, rankPosts } from "../domain/metrics.ts";
+import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
+import { InstagramError } from "../instagram/graph.ts";
+import type { Context } from "./context.ts";
+import { loadSkills } from "./skills.ts";
+
+const POSTS_FOR_STATS = 30;
+const DAYS = 30;
+
+const settingsSchema = z.object({
+  token: z.string().trim().nullable().optional(),
+  apiVersion: z.string().regex(/^v\d+\.\d+$/).optional(),
+  language: z.string().trim().min(1).optional(),
+  publicBaseUrl: z.union([z.literal(""), z.url()]).optional(),
+  claudeBin: z.string().trim().min(1).optional(),
+});
+
+const publishSchema = z.object({
+  request: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("image"), imageUrl: z.url(), caption: z.string().max(2200) }),
+    z.object({ kind: z.literal("reel"), videoFile: z.string().min(1), caption: z.string().max(2200), shareToFeed: z.boolean() }),
+    z.object({
+      kind: z.literal("carousel"),
+      caption: z.string().max(2200),
+      items: z.array(z.object({ kind: z.enum(["image", "video"]), url: z.url() })).min(2).max(10),
+    }),
+  ]),
+  dueAt: z.iso.datetime({ offset: true }).optional(),
+});
+
+const runSchema = z.object({
+  skill: z.enum(SKILL_IDS),
+  request: z.string().trim().min(1),
+  includeAccount: z.boolean().default(false),
+  postId: z.string().optional(),
+});
+
+class BadRequest extends Error {}
+
+function openStream(res: Response): (event: string, data: unknown) => void {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  return (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export function createApp(ctx: Context): express.Express {
+  const app = express();
+  const skills = loadSkills(ctx.config.pluginDir);
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: ctx.uploadsDir,
+      filename: (_req, file, cb) => cb(null, `${randomUUID().slice(0, 8)}-${basename(file.originalname).replace(/[^\w.-]/g, "_")}`),
+    }),
+    limits: { fileSize: 1024 ** 3 },
+  });
+
+  app.use(express.json({ limit: "1mb" }));
+  app.use(express.static(join(import.meta.dirname, "../../public")));
+  app.use("/media", express.static(ctx.uploadsDir));
+
+  /** The local path of an uploaded file, or a BadRequest when the name points elsewhere. */
+  function uploadedFile(name: string): string {
+    const path = resolve(ctx.uploadsDir, name);
+    if (!path.startsWith(resolve(ctx.uploadsDir) + sep) || !existsSync(path)) throw new BadRequest(`Unknown upload: ${name}`);
+    return path;
+  }
+
+  async function accountContext(): Promise<string> {
+    const source = ctx.source();
+    const posts = await source.posts(POSTS_FOR_STATS);
+    return describeAccount(await source.profile(), rankPosts(posts, await ctx.insights(posts)));
+  }
+
+  async function commentsContext(postId: string): Promise<string> {
+    const source = ctx.source();
+    const post = (await source.posts(POSTS_FOR_STATS)).find((p) => p.id === postId);
+    return describeComments(post?.caption ?? "", await source.comments(postId));
+  }
+
+  app.get("/api/status", async (_req, res) => {
+    const source = ctx.source();
+    try {
+      const profile = await source.profile();
+      res.json({ live: source.live, username: profile.username, error: null });
+    } catch (e) {
+      res.json({ live: source.live, username: null, error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+
+  app.get("/api/settings", (_req, res) => {
+    res.json({
+      hasToken: ctx.store.getSetting("token") !== null,
+      tokenUpdatedAt: ctx.store.getSetting("tokenUpdatedAt"),
+      apiVersion: ctx.setting("apiVersion"),
+      language: ctx.setting("language"),
+      publicBaseUrl: ctx.setting("publicBaseUrl"),
+      claudeBin: ctx.setting("claudeBin"),
+    });
+  });
+
+  app.put("/api/settings", (req, res) => {
+    const { token, ...rest } = settingsSchema.parse(req.body);
+    if (token !== undefined) {
+      ctx.store.setSetting("token", token || null);
+      ctx.store.setSetting("tokenUpdatedAt", token ? ctx.now().toISOString() : null);
+      ctx.forgetCache();
+    }
+    for (const [key, value] of Object.entries(rest)) ctx.store.setSetting(key, value || null);
+    res.json({ ok: true });
+  });
+
+  app.post("/api/settings/refresh-token", async (_req, res) => {
+    const graph = ctx.graph();
+    if (!graph) throw new BadRequest("Токен не задан");
+    const { token, expiresInSeconds } = await graph.refreshToken();
+    ctx.store.setSetting("token", token);
+    ctx.store.setSetting("tokenUpdatedAt", ctx.now().toISOString());
+    res.json({ ok: true, expiresInSeconds });
+  });
+
+  app.get("/api/overview", async (_req, res) => {
+    const source = ctx.source();
+    const [profile, posts, followersDaily, reachDaily] = await Promise.all([
+      source.profile(),
+      source.posts(POSTS_FOR_STATS),
+      source.accountDaily("follower_count", DAYS, ctx.now()).catch(() => []),
+      source.accountDaily("reach", DAYS, ctx.now()).catch(() => []),
+    ]);
+    ctx.store.recordFollowers(ctx.now().toISOString().slice(0, 10), profile.followers);
+    const insights = await ctx.insights(posts);
+    res.json({
+      live: source.live,
+      profile,
+      followersDaily,
+      reachDaily,
+      followerHistory: ctx.store.followerHistory(),
+      topPosts: rankPosts(posts, insights).slice(0, 6),
+      bestTimes: bestTimes(posts, insights).slice(0, 8),
+      postCount: posts.length,
+    });
+  });
+
+  app.get("/api/posts", async (req, res) => {
+    const limit = z.coerce.number().int().min(1).max(100).default(POSTS_FOR_STATS).parse(req.query.limit);
+    const posts = await ctx.source().posts(limit);
+    const byDate = new Map(posts.map((p, i) => [p.id, i]));
+    const ranked = rankPosts(posts, await ctx.insights(posts));
+    res.json(ranked.map((r, rank) => ({ ...r, rank: rank + 1 })).sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!));
+  });
+
+  app.get("/api/posts/:id/comments", async (req, res) => {
+    res.json(await ctx.source().comments(req.params.id));
+  });
+
+  app.get("/api/comments/recent", async (_req, res) => {
+    const source = ctx.source();
+    const posts = await source.posts(10);
+    const threads = await Promise.all(posts.map(async (post) => (await source.comments(post.id)).map((comment) => ({ comment, post }))));
+    res.json(threads.flat().sort((a, b) => b.comment.postedAt.getTime() - a.comment.postedAt.getTime()));
+  });
+
+  app.post("/api/comments/:id/reply", async (req, res) => {
+    const { text } = z.object({ text: z.string().trim().min(1).max(2200) }).parse(req.body);
+    res.json({ id: await ctx.source().reply(req.params.id, text) });
+  });
+
+  app.post("/api/comments/:id/hide", async (req, res) => {
+    const { hidden } = z.object({ hidden: z.boolean() }).parse(req.body);
+    await ctx.source().setHidden(req.params.id, hidden);
+    res.json({ ok: true });
+  });
+
+  app.post("/api/uploads", upload.single("file"), (req, res) => {
+    if (!req.file) throw new BadRequest("Файл не передан");
+    const base = ctx.setting("publicBaseUrl").replace(/\/$/, "");
+    res.json({ name: req.file.filename, publicUrl: base ? `${base}/media/${req.file.filename}` : null });
+  });
+
+  app.post("/api/publish", async (req, res) => {
+    const body = publishSchema.parse(req.body);
+    const request: PublishRequest =
+      body.request.kind === "reel" ? { ...body.request, videoFile: uploadedFile(body.request.videoFile) } : body.request;
+    const dueAt = body.dueAt ? new Date(body.dueAt) : ctx.now();
+    const id = ctx.scheduler.schedule(request, dueAt);
+    if (dueAt <= ctx.now()) await ctx.scheduler.tick(ctx.now());
+    res.json(ctx.scheduler.get(id));
+  });
+
+  app.get("/api/schedule", (_req, res) => {
+    res.json(ctx.scheduler.list());
+  });
+
+  app.delete("/api/schedule/:id", (req, res) => {
+    if (!ctx.scheduler.cancel(Number(req.params.id))) throw new BadRequest("Отменить можно только запланированный пост");
+    res.json({ ok: true });
+  });
+
+  app.post("/api/schedule/:id/retry", async (req, res) => {
+    const id = Number(req.params.id);
+    if (!ctx.scheduler.retry(id, ctx.now())) throw new BadRequest("Повторить можно только неудачную публикацию");
+    await ctx.scheduler.tick(ctx.now());
+    res.json(ctx.scheduler.get(id));
+  });
+
+  app.get("/api/skills", (_req, res) => {
+    res.json(skills);
+  });
+
+  app.post("/api/ai/runs", async (req, res) => {
+    const body = runSchema.parse(req.body);
+    const parts = [body.includeAccount ? await accountContext() : "", body.postId ? await commentsContext(body.postId) : ""];
+    const send = openStream(res);
+    const run = await ctx.runner().start(body.skill, body.request, parts.filter(Boolean).join("\n\n"), (e: StreamEvent) => send(e.type, e));
+    send("done", run);
+    res.end();
+  });
+
+  app.post("/api/ai/runs/:id/messages", async (req, res) => {
+    const { message } = z.object({ message: z.string().trim().min(1) }).parse(req.body);
+    if (!ctx.store.run(req.params.id)) throw new BadRequest("Нет такого запуска");
+    const send = openStream(res);
+    const run = await ctx.runner().followUp(req.params.id, message, (e: StreamEvent) => send(e.type, e));
+    send("done", run);
+    res.end();
+  });
+
+  app.get("/api/ai/runs", (_req, res) => {
+    res.json(ctx.store.runs(50));
+  });
+
+  app.get("/api/ai/runs/:id", (req, res) => {
+    const run = ctx.store.run(req.params.id);
+    if (!run) throw new BadRequest("Нет такого запуска");
+    res.json(run);
+  });
+
+  app.get("/api/voice", (_req, res) => {
+    const path = ctx.config.voicePath;
+    const exists = existsSync(path);
+    const content = readFileSync(exists ? path : join(ctx.config.pluginDir, "templates/voice.md"), "utf8");
+    res.json({ path, exists, content });
+  });
+
+  app.put("/api/voice", (req, res) => {
+    const { content } = z.object({ content: z.string().max(200_000) }).parse(req.body);
+    mkdirSync(dirname(ctx.config.voicePath), { recursive: true });
+    writeFileSync(ctx.config.voicePath, content);
+    res.json({ ok: true });
+  });
+
+  const onError: ErrorRequestHandler = (err, _req, res, _next) => {
+    const message = err instanceof ZodError ? z.prettifyError(err) : err instanceof Error ? err.message : String(err);
+    const status = err instanceof ZodError || err instanceof BadRequest ? 400 : err instanceof InstagramError ? 502 : 500;
+    if (res.headersSent) {
+      res.write(`event: error\ndata: ${JSON.stringify({ message })}\n\n`);
+      res.end();
+      return;
+    }
+    res.status(status).json({ error: message });
+  };
+  app.use(onError);
+  return app;
+}
