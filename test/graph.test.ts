@@ -341,3 +341,8 @@ describe("GraphSource edges", () => {
     expect((await graph.posts(1))[0]).toMatchObject({ caption: "", surface: "FEED", mediaUrl: null, thumbnailUrl: null, likes: 0 });
   });
 });
+
+it("names the container when Instagram sends an empty error status", async () => {
+  const { graph } = source({ [`GET ${G}/bad`]: () => ({ status_code: "ERROR", status: "" }) });
+  await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "bad", () => {})).rejects.toThrow("Container bad: ERROR");
+});

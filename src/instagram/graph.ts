@@ -155,7 +155,7 @@ export class GraphSource implements InstagramSource {
       const s = this.parse(containerStatusSchema.parse, await this.get(containerId, { fields: "status_code,status" }));
       if (s.status_code === "FINISHED") return;
       if (s.status_code === "PUBLISHED") throw new InstagramError(`Container ${containerId} is already published`);
-      if (s.status_code !== "IN_PROGRESS") throw new InstagramError(s.status ?? `Container ${containerId}: ${s.status_code}`);
+      if (s.status_code !== "IN_PROGRESS") throw new InstagramError(s.status || `Container ${containerId}: ${s.status_code}`);
       await this.opts.sleep(POLL_INTERVAL_MS);
     }
     throw new InstagramError(`Container ${containerId} did not finish processing in time`);

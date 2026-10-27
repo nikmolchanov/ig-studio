@@ -34,3 +34,7 @@ it("resumes from a container without creating another", async () => {
   await demo.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "old", (c) => created.push(c));
   expect(created).toEqual([]);
 });
+
+it("gives a post id without digits a three-comment thread", async () => {
+  expect(await new DemoSource(new Date("2026-10-27T12:00:00Z")).comments("x")).toHaveLength(3);
+});

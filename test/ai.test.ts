@@ -199,3 +199,10 @@ describe("runner details", () => {
     expect(store.run(run.id)!.turns.at(-1)!.text).toBe("⚠️ claude завершился с кодом 2: Not logged in");
   });
 });
+
+it("keeps an empty successful answer as empty, not as a failure", async () => {
+  const store = new Store(":memory:");
+  const { spawn } = fakeSpawn(['{"type":"result","is_error":false,"result":""}']);
+  const run = await new SkillRunner(store, { ...runnerOpts, spawn }).start("ig-reel", "идея", "", () => {});
+  expect(store.run(run.id)!.turns.at(-1)!.text).toBe("");
+});

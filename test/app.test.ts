@@ -251,6 +251,12 @@ describe("skills, AI and voice", () => {
     await request(app).post("/api/schedule/999/retry").expect(400);
   });
 
+  it("runs ig-reply for a post it cannot find with an empty caption", async () => {
+    const { app } = setup();
+    await request(app).post("/api/ai/runs").send({ skill: "ig-reply", request: "x", postId: "gone" }).expect(200);
+    expect(spawnedArgs.at(-1)![1]).toContain('Comments under my post: ""');
+  });
+
   it("rejects an unknown skill", async () => {
     const { app } = setup();
     await request(app).post("/api/ai/runs").send({ skill: "ig-hack", request: "x" }).expect(400);

@@ -83,8 +83,7 @@ export function createContext(config: Config): Context {
   const store = new Store(config.dbPath);
   const uploadsDir = join(config.dataDir, "uploads");
   const workspace = join(config.dataDir, "workspace");
-  mkdirSync(uploadsDir, { recursive: true });
-  mkdirSync(workspace, { recursive: true });
+  for (const dir of [uploadsDir, workspace]) mkdirSync(dir, { recursive: true });
   const now = config.now ?? (() => new Date());
   const demo = new DemoSource(now());
   const setting = settingReader(store, config);

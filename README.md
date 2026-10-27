@@ -85,9 +85,21 @@ npm run typecheck
 - [GLOSSARY.md](GLOSSARY.md) — термины предметной области.
 - [LOG.md](LOG.md) — журнал действий и причин.
 
-### Гейты качества (не запускались)
+### Гейты качества
 
-ub-mode требует [crapper](https://github.com/unclebob/crapper) (CRAP < 10), [dryer](https://github.com/unclebob/dryer) (сходство < 0.8) и [mutator](https://github.com/unclebob/mutator). Им нужен Python ≥ 3.11. Когда он появится (например `brew install python@3.12`), из корня проекта:
+ub-mode требует трёх инструментов. Все три прогнаны по `src`:
+
+| Гейт | Порог | Результат |
+| --- | --- | --- |
+| [crapper](https://github.com/unclebob/crapper) | CRAP < 10 | худшая функция — `createContext`, 9.2 |
+| [dryer](https://github.com/unclebob/dryer) | сходство < 0.8 | дубликатов нет |
+| [mutator](https://github.com/unclebob/mutator) | убить выживших, покрыть непокрытое | 208 убито, 0 непокрыто, 18 выжили — все эквивалентные |
+
+Эквивалентные мутанты — это `?? → ||` там, где слева функция, объект, массив или число, у которого 0 и «нет значения» дают одно и то же. Тестом их не убить, потому что поведение не меняется. Список — в [LOG.md](LOG.md).
+
+dryer не анализирует `public/app.js`: он поддерживает TypeScript, но не обычный JS.
+
+Инструменты лежат в `~/.local/share/ub-tools`, их окружения собраны на Python 3.12 из `~/.local/share/python3.12`. Запуск из корня проекта:
 
 ```bash
 ~/.local/share/ub-tools/crapper/crapper src
@@ -98,7 +110,7 @@ ub-mode требует [crapper](https://github.com/unclebob/crapper) (CRAP < 10
 ```
 
 ```bash
-~/.local/share/ub-tools/mutator/mutator src
+~/.local/share/ub-tools/mutator/mutator --max-workers 4 src
 ```
 
 ## Структура
