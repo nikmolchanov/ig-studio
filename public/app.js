@@ -1,0 +1,549 @@
+import { marked } from "/vendor/marked/marked.esm.js";
+
+// AI output may quote other people's comments, so raw HTML in markdown is shown as text.
+marked.use({ renderer: { html: (token) => escapeHtml(token.text) } });
+
+const SKILL_LABELS = {
+  "ig-reel": "Сценарий рилса",
+  "ig-caption": "Подпись к посту",
+  "ig-carousel": "Карусель",
+  "ig-story": "Сторис на день",
+  "ig-plan": "План на неделю",
+  "ig-audit": "Аудит моих постов",
+  "ig-profile": "Оценка профиля",
+  "ig-reply": "Ответы на комментарии",
+  "ig-comment": "Комментарии другим",
+  "ig-dm": "Сообщения в директ",
+  "ig-repurpose": "Переупаковка контента",
+  "ig-viral": "Что вирусится в нише",
+  "ig-human": "Очеловечить текст",
+};
+const ACCOUNT_SKILLS = new Set(["ig-reel", "ig-caption", "ig-carousel", "ig-story", "ig-plan", "ig-audit", "ig-profile", "ig-viral"]);
+const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const SURFACES = { REELS: "Рилс", FEED: "Лента", STORY: "Сторис", AD: "Реклама" };
+
+const state = { studio: { skill: "ig-reel", request: "", postId: "", runId: null } };
+
+// ---------- helpers ----------
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/** Builds an element. Strings become text nodes, so nothing is parsed as HTML. */
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === false || value == null) continue;
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key === "class") el.className = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) if (child != null && child !== false) el.append(child instanceof Node ? child : String(child));
+  return el;
+}
+
+function markdown(text) {
+  const div = h("div", { class: "output" });
+  div.innerHTML = marked.parse(text ?? "");
+  return div;
+}
+
+async function api(path, options = {}) {
+  const init = { ...options, headers: { ...(options.body && !(options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}) } };
+  if (init.body && !(init.body instanceof FormData)) init.body = JSON.stringify(init.body);
+  const res = await fetch(path, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+/** POSTs and reads a server-sent event stream, calling onEvent(name, data) per event. */
+async function stream(path, body, onEvent) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop();
+    for (const raw of events) {
+      const name = /^event: (.*)$/m.exec(raw)?.[1];
+      const data = /^data: (.*)$/m.exec(raw)?.[1];
+      if (name && data) onEvent(name, JSON.parse(data));
+    }
+  }
+}
+
+const num = (n) => (n == null ? "—" : Number(n).toLocaleString("ru-RU"));
+const pct = (x) => (x == null ? "—" : `${(x * 100).toFixed(1)}%`);
+const date = (iso) => new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const firstLine = (text, max = 90) => (text || "без подписи").split("\n")[0].slice(0, max);
+
+function errorBox(e) {
+  return h("div", { class: "panel error" }, `Ошибка: ${e.message}`);
+}
+
+function busy(button, label) {
+  const old = button.textContent;
+  button.disabled = true;
+  button.textContent = label;
+  return () => {
+    button.disabled = false;
+    button.textContent = old;
+  };
+}
+
+function barChart(series, title) {
+  if (!series.length) return h("p", { class: "muted" }, `${title}: Instagram не вернул данных.`);
+  const max = Math.max(...series.map((d) => d.value), 1);
+  const w = 600;
+  const barW = w / series.length;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} 120`);
+  svg.setAttribute("class", "chart");
+  svg.setAttribute("preserveAspectRatio", "none");
+  series.forEach((d, i) => {
+    const height = Math.max(1, (d.value / max) * 118);
+    const rect = document.createElementNS(svg.namespaceURI, "rect");
+    Object.entries({ x: i * barW + 1, y: 120 - height, width: Math.max(1, barW - 2), height, rx: 2 }).forEach(([k, v]) => rect.setAttribute(k, v));
+    const tip = document.createElementNS(svg.namespaceURI, "title");
+    tip.textContent = `${d.date}: ${num(d.value)}`;
+    rect.append(tip);
+    svg.append(rect);
+  });
+  const total = series.reduce((s, d) => s + d.value, 0);
+  return h("div", { class: "panel" }, h("div", { class: "row spread" }, h("strong", {}, title), h("span", { class: "muted" }, `всего ${num(total)}`)), svg,
+    h("div", { class: "row spread muted small" }, h("span", {}, series[0].date), h("span", {}, series.at(-1).date)));
+}
+
+function openStudio(skill, request = "", postId = "") {
+  state.studio = { skill, request, postId, runId: null };
+  location.hash = "#/studio";
+}
+
+// ---------- pages ----------
+
+async function overviewPage() {
+  const data = await api("/api/overview");
+  const p = data.profile;
+  const kpis = [
+    ["Подписчики", num(p.followers)],
+    ["Подписки", num(p.follows)],
+    ["Публикаций", num(p.mediaCount)],
+    ["Новых подписчиков за 30 дн.", num(data.followersDaily.reduce((s, d) => s + d.value, 0))],
+    ["Охват за 30 дн.", num(data.reachDaily.reduce((s, d) => s + d.value, 0))],
+  ];
+  return h(
+    "div",
+    {},
+    h("h1", {}, "Обзор"),
+    h("div", { class: "grid kpis" }, kpis.map(([label, value]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, label)))),
+    h("div", { class: "grid two", style: "margin-top:12px" }, barChart(data.followersDaily, "Новые подписчики по дням"), barChart(data.reachDaily, "Охват аккаунта по дням")),
+    h("div", { class: "row spread" }, h("h2", {}, `Лучшие из последних ${data.postCount} публикаций`), h("button", { onclick: () => openStudio("ig-audit", "Разбери мои последние публикации: что сработало, почему, что перестать делать.") }, "Аудит с ig-audit")),
+    postsTable(data.topPosts),
+    h("div", { class: "row spread" }, h("h2", {}, "Лучшее время для публикаций"), h("button", { onclick: () => openStudio("ig-plan", "Составь план публикаций на следующую неделю с учётом моего лучшего времени.") }, "План недели с ig-plan")),
+    bestTimesPanel(data.bestTimes),
+  );
+}
+
+function bestTimesPanel(slots) {
+  if (!slots.length) return h("p", { class: "muted" }, "Недостаточно данных об охвате.");
+  return h(
+    "div",
+    { class: "panel" },
+    h("table", {}, h("tr", {}, h("th", {}, "День и час"), h("th", { class: "num" }, "Постов"), h("th", { class: "num" }, "Медианная вовлечённость")),
+      slots.map((s) => h("tr", {}, h("td", {}, `${WEEKDAYS[s.weekday]}, ${String(s.hour).padStart(2, "0")}:00`), h("td", { class: "num" }, s.posts), h("td", { class: "num" }, pct(s.score))))),
+    h("p", { class: "muted small" }, "Считается по вашим публикациям: (лайки + комментарии + сохранения + репосты) / охват, по местному времени."),
+  );
+}
+
+function multipleTag(m) {
+  if (m == null) return "—";
+  return h("span", { class: `tag ${m >= 1.5 ? "good" : m < 0.7 ? "bad" : ""}` }, `${m.toFixed(2)}×`);
+}
+
+function postsTable(rows) {
+  const head = ["", "Публикация", "Дата", "Множитель", "Просмотры", "Охват", "Лайки", "Комм.", "Сохр.", "Репосты", "ER", ""];
+  return h(
+    "div",
+    { class: "panel table-wrap" },
+    h(
+      "table",
+      {},
+      h("tr", {}, head.map((t, i) => h("th", { class: i > 2 && i < 11 ? "num" : "" }, t))),
+      rows.map((r) =>
+        h(
+          "tr",
+          {},
+          h("td", {}, r.post.thumbnailUrl || r.post.mediaUrl ? h("img", { class: "thumb", src: r.post.thumbnailUrl || r.post.mediaUrl, alt: "", loading: "lazy" }) : h("div", { class: "thumb" })),
+          h("td", {}, h("a", { href: r.post.permalink, target: "_blank", rel: "noreferrer" }, firstLine(r.post.caption, 60)), h("div", { class: "muted small" }, SURFACES[r.post.surface] ?? r.post.surface)),
+          h("td", {}, date(r.post.postedAt)),
+          h("td", { class: "num" }, multipleTag(r.multiple)),
+          ["views", "reach"].map((k) => h("td", { class: "num" }, num(r.insights[k]))),
+          h("td", { class: "num" }, num(r.post.likes)),
+          h("td", { class: "num" }, num(r.post.comments)),
+          ["saved", "shares"].map((k) => h("td", { class: "num" }, num(r.insights[k]))),
+          h("td", { class: "num" }, pct(r.engagement)),
+          h("td", {}, h("button", { class: "small", onclick: () => openStudio("ig-reply", "Подготовь черновики ответов на комментарии под этим постом.", r.post.id) }, "Ответы")),
+        ),
+      ),
+    ),
+  );
+}
+
+async function postsPage() {
+  const rows = await api("/api/posts?limit=50");
+  return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Так ранжируют скиллы instagram-agent."), postsTable(rows));
+}
+
+function commentView(item, rerender) {
+  const { comment, post } = item;
+  const input = h("input", { placeholder: "Ваш ответ…" });
+  const reply = async (e) => {
+    if (!input.value.trim()) return;
+    const done = busy(e.target, "Отправка…");
+    try {
+      await api(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { method: "POST", body: { text: input.value } });
+      await rerender();
+    } catch (err) {
+      alert(err.message);
+      done();
+    }
+  };
+  const toggleHidden = async () => {
+    await api(`/api/comments/${encodeURIComponent(comment.id)}/hide`, { method: "POST", body: { hidden: !comment.hidden } }).catch((err) => alert(err.message));
+    await rerender();
+  };
+  return h(
+    "div",
+    { class: "comment" },
+    h("div", { class: "row spread" }, h("strong", {}, `@${comment.author}`), h("span", { class: "muted small" }, `${date(comment.postedAt)} · к посту «${firstLine(post.caption, 40)}»`)),
+    h("div", { style: comment.hidden ? "opacity:.5" : "" }, comment.text, comment.hidden ? h("span", { class: "tag" }, " скрыт") : null),
+    comment.replies.map((r) => h("div", { class: "reply small" }, h("strong", {}, `@${r.author} `), r.text)),
+    h("div", { class: "row", style: "margin-top:6px" }, h("div", { style: "flex:1" }, input), h("button", { class: "primary", onclick: reply }, "Ответить"), h("button", { onclick: toggleHidden }, comment.hidden ? "Показать" : "Скрыть")),
+  );
+}
+
+async function commentsPage() {
+  const container = h("div", {});
+  const render = async () => {
+    const items = await api("/api/comments/recent");
+    const posts = [...new Map(items.map((i) => [i.post.id, i.post])).values()];
+    container.replaceChildren(
+      h("h1", {}, "Комментарии"),
+      h("div", { class: "panel row" }, h("span", {}, "Черновики ответов от ig-reply для поста:"),
+        posts.slice(0, 6).map((p) => h("button", { onclick: () => openStudio("ig-reply", "Разбери комментарии и подготовь черновики ответов. Я отправлю их сам.", p.id) }, firstLine(p.caption, 28)))),
+      h("div", { class: "panel", style: "margin-top:12px" }, items.length ? items.map((i) => commentView(i, render)) : h("p", { class: "muted" }, "Комментариев пока нет.")),
+    );
+  };
+  await render();
+  return container;
+}
+
+function captionField() {
+  const caption = h("textarea", { placeholder: "Подпись (до 2200 символов)", rows: 6, maxlength: 2200 });
+  const preview = h("div", { class: "preview-line small" });
+  const update = () => {
+    const visible = caption.value.slice(0, 125);
+    preview.textContent = `Видно в ленте до «… ещё» (${Math.min(caption.value.length, 125)}/125): ${visible || "—"} · всего ${caption.value.length}/2200`;
+  };
+  caption.addEventListener("input", update);
+  update();
+  return { caption, preview };
+}
+
+async function publishPage() {
+  const settings = await api("/api/settings");
+  const kind = h("select", {}, h("option", { value: "reel" }, "Рилс из файла"), h("option", { value: "image" }, "Фото по ссылке"), h("option", { value: "carousel" }, "Карусель по ссылкам"));
+  const file = h("input", { type: "file", accept: "video/mp4,video/quicktime" });
+  const shareToFeed = h("input", { type: "checkbox", checked: true });
+  const imageUrl = h("input", { placeholder: "https://… (публичная ссылка на JPEG)" });
+  const imageFile = h("input", { type: "file", accept: "image/jpeg" });
+  const items = h("textarea", { rows: 4, placeholder: "По одной публичной ссылке в строке (2–10). Видео — ссылки на .mp4/.mov" });
+  const { caption, preview } = captionField();
+  const dueAt = h("input", { type: "datetime-local" });
+  const result = h("div", {});
+
+  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), file, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"));
+  const imageBox = h("div", { class: "stack" }, h("label", {}, "Ссылка на изображение"), imageUrl,
+    settings.publicBaseUrl ? h("div", {}, h("label", {}, "…или загрузить файл (будет доступен по вашему публичному адресу)"), imageFile) : h("p", { class: "muted small" }, "Instagram скачивает фото по публичной ссылке. Чтобы загружать файлы с компьютера, укажите публичный адрес приложения в настройках (например, через туннель)."));
+  const carouselBox = h("div", { class: "stack" }, h("label", {}, "Элементы карусели"), items);
+  const sync = () => {
+    reelBox.hidden = kind.value !== "reel";
+    imageBox.hidden = kind.value !== "image";
+    carouselBox.hidden = kind.value !== "carousel";
+  };
+  kind.addEventListener("change", sync);
+  sync();
+
+  async function upload(input) {
+    const form = new FormData();
+    form.append("file", input.files[0]);
+    return api("/api/uploads", { method: "POST", body: form });
+  }
+
+  async function buildRequest() {
+    const text = caption.value;
+    if (kind.value === "reel") {
+      if (!file.files[0]) throw new Error("Выберите видео");
+      return { kind: "reel", videoFile: (await upload(file)).name, caption: text, shareToFeed: shareToFeed.checked };
+    }
+    if (kind.value === "image") {
+      const url = imageFile.files?.[0] ? (await upload(imageFile)).publicUrl : imageUrl.value.trim();
+      return { kind: "image", imageUrl: url, caption: text };
+    }
+    const list = items.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    return { kind: "carousel", caption: text, items: list.map((url) => ({ kind: /\.(mp4|mov)(\?|$)/i.test(url) ? "video" : "image", url })) };
+  }
+
+  async function submit(e) {
+    const when = dueAt.value ? new Date(dueAt.value) : null;
+    const question = when ? `Запланировать публикацию на ${when.toLocaleString("ru-RU")}?` : "Опубликовать сейчас в ваш Instagram?";
+    if (!confirm(question)) return;
+    const done = busy(e.target, "Публикую…");
+    try {
+      const body = { request: await buildRequest(), ...(when ? { dueAt: when.toISOString() } : {}) };
+      const post = await api("/api/publish", { method: "POST", body });
+      result.replaceChildren(scheduleStatus(post));
+    } catch (err) {
+      result.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  }
+
+  return h(
+    "div",
+    {},
+    h("h1", {}, "Новый пост"),
+    h("div", { class: "panel stack" },
+      h("label", {}, "Формат"), kind, reelBox, imageBox, carouselBox,
+      h("div", { class: "row spread" }, h("label", {}, "Подпись"), h("button", { onclick: () => openStudio("ig-caption", caption.value ? `Улучши подпись:\n\n${caption.value}` : "Напиши подпись к моему следующему посту про: ") }, "Написать с ig-caption")),
+      caption, preview,
+      h("label", {}, "Когда (пусто — сейчас)"), dueAt,
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: submit }, "Опубликовать")),
+      result),
+  );
+}
+
+const STATUS = { scheduled: "запланирован", publishing: "публикуется", published: "опубликован", failed: "ошибка" };
+
+function scheduleStatus(post) {
+  const s = post.state;
+  const cls = s.status === "published" ? "ok" : s.status === "failed" ? "error" : "";
+  return h("span", { class: cls }, STATUS[s.status], s.status === "failed" ? `: ${s.error}` : "", s.status === "published" ? ` (id ${s.mediaId})` : "");
+}
+
+async function schedulePage() {
+  const container = h("div", {});
+  const render = async () => {
+    const posts = await api("/api/schedule");
+    const action = (label, fn) => h("button", { onclick: async () => { await fn().catch((e) => alert(e.message)); await render(); } }, label);
+    container.replaceChildren(
+      h("h1", {}, "Расписание"),
+      h("p", { class: "muted" }, "Запланированные посты публикуются, только пока приложение запущено. Проверка — раз в 30 секунд."),
+      h("div", { class: "panel" }, posts.length ? h("table", {}, h("tr", {}, ["Когда", "Формат", "Подпись", "Статус", ""].map((t) => h("th", {}, t))),
+        posts.map((p) => h("tr", {}, h("td", {}, date(p.dueAt)), h("td", {}, p.request.kind), h("td", {}, firstLine(p.request.caption, 50)), h("td", {}, scheduleStatus(p)),
+          h("td", {}, p.state.status === "scheduled" ? action("Отменить", () => api(`/api/schedule/${p.id}`, { method: "DELETE" })) : null,
+            p.state.status === "failed" ? action("Повторить", () => api(`/api/schedule/${p.id}/retry`, { method: "POST" })) : null)))) : h("p", { class: "muted" }, "Пока ничего не запланировано.")),
+    );
+  };
+  await render();
+  return container;
+}
+
+function renderTurns(turns) {
+  return turns.map((t) => (t.role === "user" ? h("div", { class: "turn-user" }, t.text) : markdown(t.text)));
+}
+
+async function studioPage() {
+  const [skills, runs, posts] = await Promise.all([api("/api/skills"), api("/api/ai/runs"), api("/api/posts?limit=20")]);
+  const s = state.studio;
+  const request = h("textarea", { rows: 5, placeholder: "Опишите задачу: идея рилса, текст для подписи, вопрос…" });
+  request.value = s.request;
+  const includeAccount = h("input", { type: "checkbox" });
+  const postSelect = h("select", {}, h("option", { value: "" }, "— без комментариев поста —"), posts.map((r) => h("option", { value: r.post.id }, `${date(r.post.postedAt)} · ${firstLine(r.post.caption, 50)}`)));
+  postSelect.value = s.postId;
+  const description = h("p", { class: "muted small" });
+  const conversation = h("div", { class: "stack" });
+  const live = h("div", { class: "output" });
+  const chips = h("div", { class: "chip" });
+  const followUp = h("textarea", { rows: 2, placeholder: "Уточнение или следующий шаг…" });
+  const followBox = h("div", { class: "row", hidden: true }, h("div", { style: "flex:1" }, followUp), h("button", { onclick: sendFollowUp }, "Отправить"));
+  const skillButtons = skills.map((sk) => h("button", { "data-id": sk.id, onclick: () => selectSkill(sk.id) }, SKILL_LABELS[sk.id] ?? sk.id));
+
+  function selectSkill(id) {
+    s.skill = id;
+    skillButtons.forEach((b) => b.classList.toggle("active", b.dataset.id === id));
+    description.textContent = `/${id} — ${skills.find((x) => x.id === id)?.description ?? ""}`;
+    includeAccount.checked = ACCOUNT_SKILLS.has(id);
+  }
+
+  function showRun(run) {
+    s.runId = run.id;
+    conversation.replaceChildren(...renderTurns(run.turns));
+    followBox.hidden = !run.sessionId;
+  }
+
+  async function consume(path, body) {
+    let text = "";
+    live.replaceChildren(h("span", { class: "muted" }, "Claude думает… (скилл может работать пару минут)"));
+    chips.textContent = "";
+    await stream(path, body, (name, data) => {
+      if (name === "delta") live.replaceChildren(markdown((text += data.text)));
+      if (name === "tool") chips.textContent += ` · ${data.name}`;
+      if (name === "error") live.replaceChildren(errorBox(new Error(data.message)));
+      if (name === "done") {
+        live.replaceChildren();
+        showRun(data);
+      }
+    });
+  }
+
+  async function run(e) {
+    if (!request.value.trim()) return;
+    const done = busy(e.target, "Работаю…");
+    conversation.replaceChildren(h("div", { class: "turn-user" }, request.value));
+    try {
+      await consume("/api/ai/runs", { skill: s.skill, request: request.value, includeAccount: includeAccount.checked, ...(postSelect.value ? { postId: postSelect.value } : {}) });
+    } catch (err) {
+      live.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  }
+
+  async function sendFollowUp(e) {
+    if (!followUp.value.trim() || !s.runId) return;
+    const done = busy(e.target, "…");
+    conversation.append(h("div", { class: "turn-user" }, followUp.value));
+    try {
+      await consume(`/api/ai/runs/${s.runId}/messages`, { message: followUp.value });
+      followUp.value = "";
+    } catch (err) {
+      live.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  }
+
+  selectSkill(s.skill);
+  const history = runs.map((r) => h("button", { onclick: () => { selectSkill(r.skill); showRun(r); } }, h("div", {}, r.title || r.skill), h("div", { class: "muted small" }, `${SKILL_LABELS[r.skill] ?? r.skill} · ${date(r.updatedAt)}`)));
+
+  return h(
+    "div",
+    {},
+    h("h1", {}, "AI-студия"),
+    h("div", { class: "studio" },
+      h("div", { class: "skills" }, skillButtons, h("h2", {}, "История"), history.length ? history : h("p", { class: "muted small" }, "Пока пусто")),
+      h("div", { class: "stack" },
+        h("div", { class: "panel stack" }, description, request,
+          h("div", { class: "row" }, h("label", { class: "inline" }, includeAccount, "Добавить статистику аккаунта"), h("div", { style: "flex:1;min-width:220px" }, postSelect)),
+          h("div", { class: "row" }, h("button", { class: "primary", onclick: run }, "Запустить скилл"), h("span", { class: "muted small" }, "Скиллы только пишут черновики. Публикуете вы."))),
+        h("div", { class: "panel stack" }, conversation, live, chips, followBox))),
+  );
+}
+
+async function voicePage() {
+  const voice = await api("/api/voice");
+  const editor = h("textarea", { rows: 28 });
+  editor.value = voice.content;
+  const status = h("span", { class: "muted small" }, voice.exists ? `Файл: ${voice.path}` : `Это шаблон. После сохранения появится ${voice.path}`);
+  const save = async (e) => {
+    const done = busy(e.target, "Сохраняю…");
+    try {
+      await api("/api/voice", { method: "PUT", body: { content: editor.value } });
+      status.textContent = `Сохранено: ${voice.path}`;
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      done();
+    }
+  };
+  return h("div", {}, h("h1", {}, "Мой голос"),
+    h("p", { class: "muted" }, "Этот файл читает каждый скилл instagram-agent, чтобы тексты звучали как вы. Заполните его один раз — или попросите в AI-студии: «напиши мой voice.md по этим трём подписям»."),
+    h("div", { class: "panel stack" }, editor, h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), status)));
+}
+
+async function settingsPage() {
+  const s = await api("/api/settings");
+  const token = h("input", { type: "password", placeholder: s.hasToken ? "•••••• (сохранён — введите новый, чтобы заменить)" : "IGAA…", autocomplete: "off" });
+  const fields = {
+    apiVersion: h("input", { value: s.apiVersion }),
+    language: h("input", { value: s.language }),
+    publicBaseUrl: h("input", { value: s.publicBaseUrl, placeholder: "https://ваш-туннель.example (необязательно)" }),
+    claudeBin: h("input", { value: s.claudeBin }),
+  };
+  const status = h("div", {});
+  const check = async () => {
+    const st = await api("/api/status");
+    status.replaceChildren(st.error ? h("span", { class: "error" }, st.error) : h("span", { class: "ok" }, st.live ? `Подключено: @${st.username}` : "Демо-режим: токен не задан"));
+    renderAccount(st);
+  };
+  const save = async (e) => {
+    const done = busy(e.target, "Сохраняю…");
+    try {
+      const body = Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value.trim()]));
+      if (token.value.trim()) body.token = token.value.trim();
+      await api("/api/settings", { method: "PUT", body });
+      token.value = "";
+      await check();
+    } catch (err) {
+      status.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  };
+  const forget = async () => {
+    if (!confirm("Удалить сохранённый токен и вернуться в демо-режим?")) return;
+    await api("/api/settings", { method: "PUT", body: { token: "" } });
+    await check();
+  };
+  const refresh = async () => {
+    await api("/api/settings/refresh-token", { method: "POST" }).then(() => status.replaceChildren(h("span", { class: "ok" }, "Токен продлён на 60 дней"))).catch((e) => status.replaceChildren(errorBox(e)));
+  };
+  const field = (label, el, hint) => h("div", {}, h("label", {}, label), el, hint ? h("div", { class: "muted small" }, hint) : null);
+  await check();
+  return h("div", {}, h("h1", {}, "Настройки"),
+    h("div", { class: "panel stack" },
+      field("Access token Instagram", token, s.tokenUpdatedAt ? `Обновлён ${date(s.tokenUpdatedAt)}. Продлевается автоматически раз в неделю, пока приложение запущено.` : "Как получить — в README, раздел «Подключение Instagram»."),
+      field("Версия Graph API", fields.apiVersion),
+      field("Язык ответов AI", fields.language),
+      field("Публичный адрес приложения", fields.publicBaseUrl, "Нужен только чтобы публиковать фото с диска: Instagram скачивает их по ссылке."),
+      field("Путь к claude CLI", fields.claudeBin),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), h("button", { onclick: check }, "Проверить подключение"), s.hasToken ? h("button", { onclick: refresh }, "Продлить токен") : null, s.hasToken ? h("button", { onclick: forget }, "Удалить токен") : null),
+      status));
+}
+
+// ---------- shell ----------
+
+const PAGES = { overview: overviewPage, posts: postsPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, studio: studioPage, voice: voicePage, settings: settingsPage };
+
+function renderAccount(status) {
+  const account = document.getElementById("account");
+  const banner = document.getElementById("banner");
+  account.textContent = status.username ? `@${status.username}` : "не подключено";
+  banner.replaceChildren();
+  if (!status.live) banner.append(h("div", { class: "banner" }, "Демо-режим: показаны примерные данные. Подключите свой аккаунт в ", h("a", { href: "#/settings" }, "настройках"), "."));
+  else if (status.error) banner.append(h("div", { class: "banner error" }, `Instagram: ${status.error}`));
+}
+
+async function route() {
+  const name = location.hash.replace("#/", "") || "overview";
+  const page = document.getElementById("page");
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === name));
+  page.replaceChildren(h("p", { class: "muted" }, "Загрузка…"));
+  try {
+    page.replaceChildren(await (PAGES[name] ?? overviewPage)());
+  } catch (e) {
+    page.replaceChildren(errorBox(e));
+  }
+}
+
+window.addEventListener("hashchange", route);
+api("/api/status").then(renderAccount).catch(() => {});
+route();

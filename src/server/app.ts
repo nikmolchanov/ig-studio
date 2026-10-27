@@ -64,6 +64,7 @@ export function createApp(ctx: Context): express.Express {
   app.use(express.json({ limit: "1mb" }));
   app.use(express.static(join(import.meta.dirname, "../../public")));
   app.use("/media", express.static(ctx.uploadsDir));
+  app.use("/vendor/marked", express.static(join(import.meta.dirname, "../../node_modules/marked/lib")));
 
   /** The local path of an uploaded file, or a BadRequest when the name points elsewhere. */
   function uploadedFile(name: string): string {
