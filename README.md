@@ -92,12 +92,16 @@ ub-mode требует трёх инструментов. Все три прог
 | Гейт | Порог | Результат |
 | --- | --- | --- |
 | [crapper](https://github.com/unclebob/crapper) | CRAP < 10 | худшая функция — `createContext`, 9.2 |
-| [dryer](https://github.com/unclebob/dryer) | сходство < 0.8 | дубликатов нет |
+| [dryer](https://github.com/unclebob/dryer) | сходство < 0.8 | дубликатов нет ни в `src`, ни в `public/app.js` |
 | [mutator](https://github.com/unclebob/mutator) | убить выживших, покрыть непокрытое | 208 убито, 0 непокрыто, 18 выжили — все эквивалентные |
 
 Эквивалентные мутанты — это `?? → ||` там, где слева функция, объект, массив или число, у которого 0 и «нет значения» дают одно и то же. Тестом их не убить, потому что поведение не меняется. Список — в [LOG.md](LOG.md).
 
-dryer не анализирует `public/app.js`: он поддерживает TypeScript, но не обычный JS.
+Оригинальный dryer не читал обычный JavaScript. В локальной копии (`~/.local/share/ub-tools/dryer`, коммит `d241f79`, не отправлен) добавлена поддержка `.js .jsx .mjs .cjs`, поэтому фронтенд тоже проверяется:
+
+```bash
+~/.local/share/ub-tools/dryer/dryer public
+```
 
 Инструменты лежат в `~/.local/share/ub-tools`, их окружения собраны на Python 3.12 из `~/.local/share/python3.12`. Запуск из корня проекта:
 
