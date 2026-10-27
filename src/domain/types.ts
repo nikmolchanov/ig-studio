@@ -1,0 +1,105 @@
+// Domain model. Values here are already parsed and trusted (see GLOSSARY.md).
+
+export type MediaKind = "IMAGE" | "VIDEO" | "CAROUSEL_ALBUM";
+export type Surface = "FEED" | "REELS" | "STORY" | "AD";
+
+export interface Profile {
+  id: string;
+  username: string;
+  name: string;
+  accountType: string;
+  pictureUrl: string | null;
+  biography: string;
+  website: string | null;
+  followers: number;
+  follows: number;
+  mediaCount: number;
+}
+
+export interface Post {
+  id: string;
+  caption: string;
+  kind: MediaKind;
+  surface: Surface;
+  mediaUrl: string | null;
+  thumbnailUrl: string | null;
+  permalink: string;
+  postedAt: Date;
+  likes: number;
+  comments: number;
+}
+
+/** Per-post metrics from the insights endpoint. A metric Instagram did not return is absent. */
+export interface PostInsights {
+  reach?: number;
+  views?: number;
+  saved?: number;
+  shares?: number;
+  totalInteractions?: number;
+}
+
+export interface Comment {
+  id: string;
+  postId: string;
+  author: string;
+  text: string;
+  postedAt: Date;
+  likes: number;
+  hidden: boolean;
+  replies: Reply[];
+}
+
+export interface Reply {
+  id: string;
+  author: string;
+  text: string;
+  postedAt: Date;
+}
+
+export interface DailyValue {
+  date: string; // YYYY-MM-DD
+  value: number;
+}
+
+/** What the user asks to publish. Each kind carries exactly the media it needs. */
+export type PublishRequest =
+  | { kind: "image"; imageUrl: string; caption: string }
+  | { kind: "reel"; videoFile: string; caption: string; shareToFeed: boolean }
+  | { kind: "carousel"; items: CarouselItem[]; caption: string };
+
+export type CarouselItem = { kind: "image"; url: string } | { kind: "video"; url: string };
+
+/**
+ * A scheduled publication. The state union makes illegal states unwritable:
+ * only a published post has a media id, only a failed one has an error.
+ */
+export type ScheduleState =
+  | { status: "scheduled" }
+  | { status: "publishing"; containerId: string | null }
+  | { status: "published"; mediaId: string; publishedAt: Date }
+  | { status: "failed"; error: string; containerId: string | null };
+
+export interface ScheduledPost {
+  id: number;
+  request: PublishRequest;
+  dueAt: Date;
+  state: ScheduleState;
+}
+
+export const SKILL_IDS = [
+  "ig-reel",
+  "ig-caption",
+  "ig-carousel",
+  "ig-story",
+  "ig-plan",
+  "ig-audit",
+  "ig-profile",
+  "ig-reply",
+  "ig-comment",
+  "ig-dm",
+  "ig-repurpose",
+  "ig-viral",
+  "ig-human",
+] as const;
+
+export type SkillId = (typeof SKILL_IDS)[number];
