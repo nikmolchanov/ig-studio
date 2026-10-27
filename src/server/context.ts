@@ -17,6 +17,7 @@ export interface Config {
   claudeBin: string;
   now?: () => Date;
   spawn?: Spawn;
+  fetch?: typeof fetch;
 }
 
 export const DEFAULTS = { apiVersion: "v23.0", language: "Russian" } as const;
@@ -63,7 +64,7 @@ export function createContext(config: Config): Context {
       if (!token) return null;
       const version = setting("apiVersion");
       const key = `${token}|${version}`;
-      if (graph?.key !== key) graph = { key, source: new GraphSource({ token, version }) };
+      if (graph?.key !== key) graph = { key, source: new GraphSource({ token, version, ...(config.fetch ? { fetch: config.fetch } : {}) }) };
       return graph.source;
     },
     source() {

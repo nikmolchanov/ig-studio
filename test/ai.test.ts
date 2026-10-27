@@ -122,6 +122,24 @@ describe("SkillRunner", () => {
     expect(store.run(run.id)!.turns.map((t) => t.text)).toEqual(["идея", "A", "короче", "B"]);
   });
 
+  it("explains when the claude CLI cannot be started", async () => {
+    const store = new Store(":memory:");
+    const spawn: Spawn = () => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+      setImmediate(() => child.emit("error", new Error("spawn claude ENOENT")));
+      return child;
+    };
+    const run = await new SkillRunner(store, { ...runnerOpts, spawn }).start("ig-reel", "идея", "", () => {});
+    expect(store.run(run.id)!.turns.at(-1)!.text).toBe("⚠️ Не удалось запустить claude: spawn claude ENOENT");
+  });
+
+  it("marks a result the CLI reports as an error", async () => {
+    const store = new Store(":memory:");
+    const { spawn } = fakeSpawn(['{"type":"result","is_error":true,"result":"Credit balance is too low"}']);
+    const run = await new SkillRunner(store, { ...runnerOpts, spawn }).start("ig-reel", "идея", "", () => {});
+    expect(store.run(run.id)!.turns.at(-1)!.text).toBe("⚠️ Credit balance is too low");
+  });
+
   it("records the error when the CLI exits without a result", async () => {
     const store = new Store(":memory:");
     const { spawn } = fakeSpawn([], 1);

@@ -24,9 +24,10 @@ const silentSpawn: Spawn = () => {
   return child;
 };
 
-function setup() {
+function setup(fetch?: typeof globalThis.fetch) {
   const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
   const ctx = createContext({
+    ...(fetch ? { fetch } : {}),
     dataDir: dir,
     dbPath: ":memory:",
     pluginDir: join(import.meta.dirname, "../vendor/instagram-agent"),
@@ -58,6 +59,26 @@ describe("status and settings", () => {
     const { app } = setup();
     const res = await request(app).put("/api/settings").send({ token: 5 }).expect(400);
     expect(res.body.error).toBeTruthy();
+  });
+});
+
+describe("live account errors", () => {
+  const instagram = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as typeof globalThis.fetch;
+
+  it("reports an invalid token in the status and as a 502 on data routes", async () => {
+    const { app } = setup(instagram({ error: { message: "Invalid OAuth access token", code: 190 } }, 400));
+    await request(app).put("/api/settings").send({ token: "BAD" }).expect(200);
+    expect((await request(app).get("/api/status")).body).toMatchObject({ live: true, username: null, error: "Invalid OAuth access token" });
+    const res = await request(app).get("/api/posts").expect(502);
+    expect(res.body.error).toBe("Invalid OAuth access token");
+  });
+
+  it("refreshes the token and stores the new one", async () => {
+    const { app, ctx } = setup(instagram({ access_token: "NEW", expires_in: 5184000 }));
+    await request(app).post("/api/settings/refresh-token").expect(400);
+    await request(app).put("/api/settings").send({ token: "OLD" }).expect(200);
+    await request(app).post("/api/settings/refresh-token").expect(200);
+    expect(ctx.store.getSetting("token")).toBe("NEW");
   });
 });
 
