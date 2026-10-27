@@ -18,3 +18,4 @@ Every action and the reason for it, in order (ub-mode "Keep a Log").
 14. Covered error paths (invalid token → 502 and status message, token refresh, missing claude binary, CLI error result). Injected fetch into the context to test them without network; the tests failed before the injection.
 15. Coverage: ~95% statements; the uncovered file is main.ts (process wiring). crapper / dryer / mutator not run: they need Python ≥ 3.11 and installing it was blocked. Their sources are cloned in ~/.local/share/ub-tools without virtualenvs.
 16. Commits are local only, per the user's instruction; nothing was pushed.
+17. Added bin/ig-studio and a double-clickable 'IG Studio.command'. Reason: the user asked to start the app from an executable file. Verified: cold start served /api/status and opened the browser; a second launch only opened the page.

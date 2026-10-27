@@ -1,0 +1,27 @@
+#!/bin/sh
+# Starts IG Studio and opens it in the browser. If it is already running, only opens it.
+set -e
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+PORT=${PORT:-4321}
+URL="http://localhost:$PORT"
+
+if curl -s -o /dev/null "$URL/api/status"; then
+  echo "IG Studio уже запущен: $URL"
+  open "$URL"
+  exit 0
+fi
+
+cd "$ROOT"
+if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then
+  echo "Устанавливаю зависимости…"
+  npm install --silent
+fi
+
+# Open the browser once the server answers.
+( for _ in $(seq 1 40); do
+    if curl -s -o /dev/null "$URL/api/status"; then open "$URL"; exit 0; fi
+    sleep 0.5
+  done ) &
+
+echo "IG Studio: $URL — закройте это окно или нажмите Ctrl-C, чтобы остановить."
+exec node src/server/main.ts
