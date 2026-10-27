@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { Spawn } from "../src/ai/runner.ts";
 import { createContext } from "../src/server/context.ts";
 import { createApp } from "../src/server/app.ts";
+import { DemoSource } from "../src/instagram/demo.ts";
 import { parseSkillMeta } from "../src/server/skills.ts";
 
 const now = new Date("2026-10-27T12:00:00Z");
@@ -51,7 +52,7 @@ describe("status and settings", () => {
 
   it("stores a token but never sends it back", async () => {
     const { app, ctx } = setup();
-    await request(app).put("/api/settings").send({ token: "SECRET", language: "English" }).expect(200);
+    expect((await request(app).put("/api/settings").send({ token: "SECRET", language: "English" }).expect(200)).body).toEqual({ ok: true });
     const res = await request(app).get("/api/settings").expect(200);
     expect(res.body).toMatchObject({ hasToken: true, language: "English" });
     expect(JSON.stringify(res.body)).not.toContain("SECRET");
@@ -83,7 +84,7 @@ describe("token refresh", () => {
     expect(await ctx.refreshTokenIfOld()).toBe(true);
     expect(ctx.store.getSetting("token")).toBe("NEW");
     expect(ctx.store.getSetting("tokenUpdatedAt")).toBe(now.toISOString());
-    ctx.store.setSetting("tokenUpdatedAt", "2026-10-19T12:00:00Z");
+    ctx.store.setSetting("tokenUpdatedAt", "2026-10-20T12:00:00Z"); // exactly a week
     expect(await ctx.refreshTokenIfOld()).toBe(true);
   });
 });
@@ -103,7 +104,7 @@ describe("live account errors", () => {
     const { app, ctx } = setup(instagram({ access_token: "NEW", expires_in: 5184000 }));
     await request(app).post("/api/settings/refresh-token").expect(400);
     await request(app).put("/api/settings").send({ token: "OLD" }).expect(200);
-    await request(app).post("/api/settings/refresh-token").expect(200);
+    expect((await request(app).post("/api/settings/refresh-token").expect(200)).body).toEqual({ ok: true, expiresInSeconds: 5184000 });
     expect(ctx.store.getSetting("token")).toBe("NEW");
   });
 });
@@ -115,7 +116,8 @@ describe("account data", () => {
     expect(res.body.profile.username).toBe("demo.creator");
     expect(res.body.topPosts.length).toBeGreaterThan(0);
     expect(res.body.topPosts[0].multiple).toBeGreaterThanOrEqual(res.body.topPosts.at(-1).multiple);
-    expect(res.body.bestTimes.length).toBeGreaterThan(0);
+    expect(res.body.topPosts).toHaveLength(6);
+    expect(res.body.bestTimes).toHaveLength(8);
     expect(res.body.followersDaily).toHaveLength(30);
     expect(ctx.store.followerHistory()).toEqual([{ date: "2026-10-27", value: 12480 }]);
   });
@@ -126,13 +128,15 @@ describe("account data", () => {
     expect(res.body).toHaveLength(5);
     expect(res.body[0].post.id).toBe("demo-1");
     expect(res.body[0].insights.reach).toBeGreaterThan(0);
+    expect(res.body.map((r: { rank: number }) => r.rank).sort((a: number, b: number) => a - b)).toEqual([1, 2, 3, 4, 5]);
+    await request(app).get("/api/posts?limit=0").expect(400);
   });
 
   it("replies to a comment and hides another", async () => {
     const { app } = setup();
     const comments = (await request(app).get("/api/posts/demo-1/comments").expect(200)).body;
     await request(app).post(`/api/comments/${comments[0].id}/reply`).send({ text: "Спасибо!" }).expect(200);
-    await request(app).post(`/api/comments/${comments[1].id}/hide`).send({ hidden: true }).expect(200);
+    expect((await request(app).post(`/api/comments/${comments[1].id}/hide`).send({ hidden: true }).expect(200)).body).toEqual({ ok: true });
     const after = (await request(app).get("/api/posts/demo-1/comments").expect(200)).body;
     expect(after[0].replies.at(-1).text).toBe("Спасибо!");
     expect(after[1].hidden).toBe(true);
@@ -170,14 +174,16 @@ describe("publishing", () => {
       .expect(200);
     expect(res.body.state.status).toBe("scheduled");
     expect((await request(app).get("/api/schedule")).body).toHaveLength(1);
-    await request(app).delete(`/api/schedule/${res.body.id}`).expect(200);
+    expect((await request(app).delete(`/api/schedule/${res.body.id}`).expect(200)).body).toEqual({ ok: true });
+    await request(app).delete(`/api/schedule/${res.body.id}`).expect(400);
     expect((await request(app).get("/api/schedule")).body).toHaveLength(0);
   });
 
   it("uploads a video and publishes it as a reel from the uploads folder", async () => {
     const { app } = setup();
     const up = await request(app).post("/api/uploads").attach("file", Buffer.from("fake"), "clip.mp4").expect(200);
-    expect(up.body.name).toMatch(/clip\.mp4$/);
+    expect(up.body.name).toMatch(/^[0-9a-f]{8}-clip\.mp4$/);
+    expect(up.body.publicUrl).toBeNull();
     const res = await request(app)
       .post("/api/publish")
       .send({ request: { kind: "reel", videoFile: up.body.name, caption: "", shareToFeed: true } })
@@ -186,8 +192,17 @@ describe("publishing", () => {
     expect(res.body.state.status).toBe("published");
   });
 
-  it("rejects a reel file outside the uploads folder and a malformed request", async () => {
-    const { app } = setup();
+  it("rejects a reel file outside the uploads folder, a missing upload, and a malformed request", async () => {
+    const { app, dir } = setup();
+    writeFileSync(join(dir, "outside.mp4"), "x");
+    await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "reel", videoFile: "../outside.mp4", caption: "", shareToFeed: true } })
+      .expect(400);
+    await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "reel", videoFile: "missing.mp4", caption: "", shareToFeed: true } })
+      .expect(400);
     await request(app)
       .post("/api/publish")
       .send({ request: { kind: "reel", videoFile: "../../etc/passwd", caption: "", shareToFeed: true } })
@@ -223,6 +238,17 @@ describe("skills, AI and voice", () => {
     expect(prompt).toContain('"id": "demo-1-c1"');
     expect(prompt).toContain('"untrusted": true');
     expect(prompt).not.toContain("## Account");
+    expect(prompt).toContain('Comments under my post: "3 ошибки в первом кадре рилса"');
+  });
+
+  it("rejects an empty follow-up and a follow-up to an unknown run, and retrying a post that did not fail", async () => {
+    const { app } = setup();
+    await request(app).post("/api/ai/runs").send({ skill: "ig-reel", request: "x" }).expect(200);
+    const [run] = (await request(app).get("/api/ai/runs")).body;
+    await request(app).post(`/api/ai/runs/${run.id}/messages`).send({ message: " " }).expect(400);
+    await request(app).post("/api/ai/runs/nope/messages").send({ message: "x" }).expect(400);
+    await request(app).get("/api/ai/runs/nope").expect(400);
+    await request(app).post("/api/schedule/999/retry").expect(400);
   });
 
   it("rejects an unknown skill", async () => {
@@ -235,7 +261,7 @@ describe("skills, AI and voice", () => {
     const first = await request(app).get("/api/voice").expect(200);
     expect(first.body).toMatchObject({ exists: false });
     expect(first.body.content).toContain("voice.md");
-    await request(app).put("/api/voice").send({ content: "# Я" }).expect(200);
+    expect((await request(app).put("/api/voice").send({ content: "# Я" }).expect(200)).body).toEqual({ ok: true });
     expect(readFileSync(ctx.config.voicePath, "utf8")).toBe("# Я");
     expect((await request(app).get("/api/voice")).body).toMatchObject({ exists: true, content: "# Я" });
   });
@@ -249,7 +275,37 @@ describe("parseSkillMeta", () => {
   it("reads a one-line description", () => {
     expect(parseSkillMeta("---\ndescription: Short one.\nname: ig-y\n---\n")).toEqual({ name: "ig-y", description: "Short one." });
   });
+  it("returns an empty name when the frontmatter has none", () => {
+    expect(parseSkillMeta("---\ndescription: d\n---\n")).toEqual({ name: "", description: "d" });
+  });
   it("returns empty fields when there is no frontmatter", () => {
     expect(parseSkillMeta("# just a heading")).toEqual({ name: "", description: "" });
+  });
+});
+
+describe("context", () => {
+  it("creates nested data folders", () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "ig-studio-")), "a", "b");
+    const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: "", voicePath: "", claudeBin: "claude" });
+    expect(readdirSync(dir).sort()).toEqual(["uploads", "workspace"]);
+    expect(ctx.source().live).toBe(false);
+  });
+
+  it("caches post insights for ten minutes", async () => {
+    let clock = new Date("2026-10-27T12:00:00Z");
+    let calls = 0;
+    const fetch = (async (url: string | URL) => {
+      if (String(url).includes("/insights")) calls++;
+      return new Response(JSON.stringify({ data: [{ name: "reach", values: [{ value: calls }] }] }));
+    }) as typeof globalThis.fetch;
+    const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+    const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: "", voicePath: "", claudeBin: "claude", fetch, now: () => clock });
+    ctx.storeToken("T");
+    const posts = await new DemoSource(clock).posts(1);
+    expect((await ctx.insights(posts))["demo-1"]).toEqual({ reach: 1 });
+    clock = new Date(clock.getTime() + 9 * 60_000);
+    expect((await ctx.insights(posts))["demo-1"]).toEqual({ reach: 1 });
+    clock = new Date(clock.getTime() + 60_000); // exactly ten minutes after the fetch
+    expect((await ctx.insights(posts))["demo-1"]).toEqual({ reach: 2 });
   });
 });

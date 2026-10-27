@@ -163,3 +163,39 @@ describe("SkillRunner", () => {
     expect(store.run(run.id)!.turns.at(-1)).toEqual({ role: "assistant", text: "⚠️ claude завершился с кодом 1" });
   });
 });
+
+describe("prompt details", () => {
+  it("formats engagement as a percent and marks comments that already have a reply", () => {
+    const profile = { id: "1", username: "me", name: "", accountType: "", pictureUrl: null, biography: "", website: null, followers: 0, follows: 0, mediaCount: 0 };
+    const post = { id: "p", caption: "x", kind: "IMAGE" as const, surface: "FEED" as const, mediaUrl: null, thumbnailUrl: null, permalink: "l", postedAt: new Date(0), likes: 1, comments: 0 };
+    expect(describeAccount(profile, [{ post, insights: {}, score: 1, multiple: 1.234, engagement: 0.25 }])).toContain("| 1.23x |");
+    expect(describeAccount(profile, [{ post, insights: {}, score: 1, multiple: 1, engagement: 0.25 }])).toContain("| 25.0% |");
+    const reply = { id: "r", author: "me", text: "ok", postedAt: new Date(0) };
+    const base = { postId: "p", postedAt: new Date(0), likes: 0, hidden: false };
+    const text = describeComments("A".repeat(150), [
+      { ...base, id: "c1", author: "a", text: "q", replies: [reply] },
+      { ...base, id: "c2", author: "b", text: "w", replies: [] },
+    ]);
+    const items = JSON.parse(text.split("```json\n")[1]!.split("\n```")[0]!);
+    expect(items.map((i: { replied: boolean }) => i.replied)).toEqual([true, false]);
+    expect(text).toContain(`"${"A".repeat(100)}"`);
+  });
+});
+
+describe("runner details", () => {
+  it("titles a run with the first 80 characters and reports stderr when claude fails", async () => {
+    const store = new Store(":memory:");
+    const spawn: Spawn = () => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+      setImmediate(() => {
+        child.stdout.end();
+        child.stderr.end("  Not logged in  ");
+        setImmediate(() => child.emit("close", 2));
+      });
+      return child;
+    };
+    const run = await new SkillRunner(store, { ...runnerOpts, spawn }).start("ig-reel", `  ${"x".repeat(100)}`, "", () => {});
+    expect(run.title).toBe("x".repeat(80));
+    expect(store.run(run.id)!.turns.at(-1)!.text).toBe("⚠️ claude завершился с кодом 2: Not logged in");
+  });
+});

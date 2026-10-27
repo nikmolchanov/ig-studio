@@ -255,3 +255,89 @@ describe("GraphSource writing", () => {
     expect(calls[0]!.url.searchParams.get("grant_type")).toBe("ig_refresh_token");
   });
 });
+
+describe("GraphSource edges", () => {
+  const post = (id: string) => ({ id, media_type: "IMAGE", permalink: `https://i/${id}`, timestamp: "2026-10-01T10:00:00+0000" });
+
+  it("stops paging once it has the limit, and when there is no next page", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me/media`]: (c) =>
+        c.url.searchParams.get("after")
+          ? { data: [post("c")], paging: {} }
+          : { data: [post("a"), post("b")], paging: { next: `https://graph.instagram.com/v23.0/me/media?after=X` } },
+    });
+    expect((await graph.posts(2)).map((p) => p.id)).toEqual(["a", "b"]);
+    expect(calls).toHaveLength(1);
+    expect((await graph.posts(10)).map((p) => p.id)).toEqual(["a", "b", "c"]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("asks for daily values up to the start of today", async () => {
+    const { graph, calls } = source({ [`GET ${G}/me/insights`]: () => ({ data: [] }) });
+    expect(await graph.accountDaily("reach", 3, new Date("2026-10-04T15:00:00Z"))).toEqual([]);
+    expect(calls[0]!.url.searchParams.get("until")).toBe(String(Date.parse("2026-10-04T00:00:00Z") / 1000));
+  });
+
+  it("refreshes the token without a bearer header", async () => {
+    const { graph, calls } = source({ [`GET graph.instagram.com/refresh_access_token`]: () => ({ access_token: "N", expires_in: 1 }) });
+    await graph.refreshToken();
+    expect(calls[0]!.headers.Authorization).toBeUndefined();
+  });
+
+  it("builds the upload address itself when Instagram does not return one", async () => {
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: "c9" }),
+      [`POST rupload.facebook.com/ig-api-upload/v23.0/c9`]: () => ({ success: true }),
+      [`GET ${G}/c9`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "m9" }),
+    });
+    expect(await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: false }, null, () => {})).toBe("m9");
+    expect(calls[1]!.url.href).toBe("https://rupload.facebook.com/ig-api-upload/v23.0/c9");
+  });
+
+  it("gives up after 60 polls of a container that never finishes", async () => {
+    const { graph, calls } = source({ [`GET ${G}/slow`]: () => ({ status_code: "IN_PROGRESS" }) });
+    await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "slow", () => {})).rejects.toThrow(
+      "Container slow did not finish processing in time",
+    );
+    expect(calls).toHaveLength(60);
+  });
+
+  it("names the container and status when a failed container has no message", async () => {
+    const { graph } = source({ [`GET ${G}/bad`]: () => ({ status_code: "EXPIRED" }) });
+    await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "bad", () => {})).rejects.toThrow("Container bad: EXPIRED");
+  });
+
+  it("keeps a zero total, skips unknown metrics and metrics without a value", async () => {
+    const { graph } = source({
+      [`GET ${G}/m/insights`]: () => ({
+        data: [
+          { name: "shares", total_value: { value: 0 }, values: [{ value: 5 }] },
+          { name: "follows", values: [{ value: 9 }] },
+          { name: "reach" },
+        ],
+      }),
+    });
+    expect(await graph.postInsights("m")).toEqual({ shares: 0 });
+  });
+
+  it("reads an empty daily series and a comment without replies", async () => {
+    const { graph } = source({
+      [`GET ${G}/me/insights`]: () => ({ data: [{ name: "reach" }] }),
+      [`GET ${G}/p/comments`]: () => ({ data: [{ id: "c", timestamp: "2026-10-01T10:00:00+0000" }] }),
+    });
+    expect(await graph.accountDaily("reach", 1)).toEqual([]);
+    expect((await graph.comments("p"))[0]).toMatchObject({ text: "", author: "", replies: [] });
+  });
+
+  it("fills defaults for a sparse profile and post", async () => {
+    const { graph } = source({
+      [`GET ${G}/me`]: () => ({ user_id: 1, username: "u" }),
+      [`GET ${G}/me/media`]: () => ({ data: [post("a")] }),
+    });
+    expect(await graph.profile()).toEqual({
+      id: "1", username: "u", name: "", accountType: "", pictureUrl: null, biography: "", website: null, followers: 0, follows: 0, mediaCount: 0,
+    });
+    expect((await graph.posts(1))[0]).toMatchObject({ caption: "", surface: "FEED", mediaUrl: null, thumbnailUrl: null, likes: 0 });
+  });
+});

@@ -73,9 +73,9 @@ describe("bestTimes", () => {
   it("scores weekday x hour slots by the median engagement of posts in them", () => {
     // 2026-10-05 is a Monday.
     const posts = [
+      post("c", "2026-10-06T18:00:00"),
       post("a", "2026-10-05T09:15:00"),
       post("b", "2026-10-12T09:40:00"),
-      post("c", "2026-10-06T18:00:00"),
     ];
     const insights: Record<string, PostInsights> = {
       a: { reach: 100, saved: 8 }, // (10+2+8)/100 = 0.2

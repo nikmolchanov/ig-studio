@@ -1,15 +1,15 @@
 // Instagram responses are parsed here, once, where they enter the app.
 import { z } from "zod";
-import type { Comment, DailyValue, MediaKind, Post, PostInsights, Profile, Surface } from "../domain/types.ts";
+import type { Comment, DailyValue, Post, PostInsights, Profile } from "../domain/types.ts";
 
 const profileSchema = z.object({
   user_id: z.union([z.string(), z.number()]).transform(String),
   username: z.string(),
-  name: z.string().optional(),
-  account_type: z.string().optional(),
-  profile_picture_url: z.string().optional(),
-  biography: z.string().optional(),
-  website: z.string().optional(),
+  name: z.string().default(""),
+  account_type: z.string().default(""),
+  profile_picture_url: z.string().nullable().default(null),
+  biography: z.string().default(""),
+  website: z.string().nullable().default(null),
   followers_count: z.number().default(0),
   follows_count: z.number().default(0),
   media_count: z.number().default(0),
@@ -20,11 +20,11 @@ export function parseProfile(raw: unknown): Profile {
   return {
     id: p.user_id,
     username: p.username,
-    name: p.name ?? "",
-    accountType: p.account_type ?? "",
-    pictureUrl: p.profile_picture_url ?? null,
-    biography: p.biography ?? "",
-    website: p.website ?? null,
+    name: p.name,
+    accountType: p.account_type,
+    pictureUrl: p.profile_picture_url,
+    biography: p.biography,
+    website: p.website,
     followers: p.followers_count,
     follows: p.follows_count,
     mediaCount: p.media_count,
@@ -33,11 +33,11 @@ export function parseProfile(raw: unknown): Profile {
 
 const postSchema = z.object({
   id: z.string(),
-  caption: z.string().optional(),
+  caption: z.string().default(""),
   media_type: z.enum(["IMAGE", "VIDEO", "CAROUSEL_ALBUM"]),
-  media_product_type: z.enum(["FEED", "REELS", "STORY", "AD"]).optional(),
-  media_url: z.string().optional(),
-  thumbnail_url: z.string().optional(),
+  media_product_type: z.enum(["FEED", "REELS", "STORY", "AD"]).default("FEED"),
+  media_url: z.string().nullable().default(null),
+  thumbnail_url: z.string().nullable().default(null),
   permalink: z.string(),
   timestamp: z.string(),
   like_count: z.number().default(0),
@@ -46,23 +46,23 @@ const postSchema = z.object({
 
 const pageSchema = z.object({
   data: z.array(z.unknown()),
-  paging: z.object({ next: z.string().optional() }).optional(),
+  paging: z.object({ next: z.string().nullable().default(null) }).default({ next: null }),
 });
 
 export function parsePage(raw: unknown): { items: unknown[]; next: string | null } {
   const page = pageSchema.parse(raw);
-  return { items: page.data, next: page.paging?.next ?? null };
+  return { items: page.data, next: page.paging.next };
 }
 
 export function parsePost(raw: unknown): Post {
   const p = postSchema.parse(raw);
   return {
     id: p.id,
-    caption: p.caption ?? "",
-    kind: p.media_type as MediaKind,
-    surface: (p.media_product_type ?? "FEED") as Surface,
-    mediaUrl: p.media_url ?? null,
-    thumbnailUrl: p.thumbnail_url ?? null,
+    caption: p.caption,
+    kind: p.media_type,
+    surface: p.media_product_type,
+    mediaUrl: p.media_url,
+    thumbnailUrl: p.thumbnail_url,
     permalink: p.permalink,
     postedAt: new Date(p.timestamp),
     likes: p.like_count,
@@ -72,7 +72,7 @@ export function parsePost(raw: unknown): Post {
 
 const metricSchema = z.object({
   name: z.string(),
-  values: z.array(z.object({ value: z.number(), end_time: z.string().optional() })).optional(),
+  values: z.array(z.object({ value: z.number(), end_time: z.string().optional() })).default([]),
   total_value: z.object({ value: z.number() }).optional(),
 });
 const insightsSchema = z.object({ data: z.array(metricSchema) });
@@ -89,7 +89,7 @@ export function parsePostInsights(raw: unknown): PostInsights {
   const insights: PostInsights = {};
   for (const m of insightsSchema.parse(raw).data) {
     const key = INSIGHT_KEYS[m.name];
-    const value = m.total_value?.value ?? m.values?.[0]?.value;
+    const value = m.total_value?.value ?? m.values[0]?.value;
     if (key && value !== undefined) insights[key] = value;
   }
   return insights;
@@ -106,7 +106,7 @@ const replySchema = z.object({ id: z.string(), text: z.string().default(""), use
 const commentSchema = replySchema.extend({
   like_count: z.number().default(0),
   hidden: z.boolean().default(false),
-  replies: z.object({ data: z.array(replySchema) }).optional(),
+  replies: z.object({ data: z.array(replySchema) }).default({ data: [] }),
 });
 
 export function parseComment(raw: unknown, postId: string): Comment {
@@ -119,7 +119,7 @@ export function parseComment(raw: unknown, postId: string): Comment {
     postedAt: new Date(c.timestamp),
     likes: c.like_count,
     hidden: c.hidden,
-    replies: (c.replies?.data ?? []).map((r) => ({ id: r.id, author: r.username, text: r.text, postedAt: new Date(r.timestamp) })),
+    replies: c.replies.data.map((r) => ({ id: r.id, author: r.username, text: r.text, postedAt: new Date(r.timestamp) })),
   };
 }
 

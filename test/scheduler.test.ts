@@ -87,6 +87,7 @@ describe("Scheduler", () => {
     const b = scheduler.schedule(image, t("2026-10-27T10:00:00Z"));
     await scheduler.tick(t("2026-10-27T10:00:00Z"));
     expect(scheduler.cancel(b)).toBe(false); // only scheduled posts can be cancelled
+    expect(scheduler.retry(scheduler.schedule(image, t("2026-12-01T00:00:00Z")), t("2026-10-27T11:00:00Z"))).toBe(false);
     source.fail = null;
     expect(scheduler.retry(b, t("2026-10-27T11:00:00Z"))).toBe(true);
     await scheduler.tick(t("2026-10-27T11:00:00Z"));
@@ -107,6 +108,8 @@ describe("Store", () => {
     expect(store.getSetting("token")).toBeNull();
     store.setSetting("token", "abc");
     expect(store.getSetting("token")).toBe("abc");
+    store.setSetting("empty", "");
+    expect(store.getSetting("empty")).toBe("");
     store.recordFollowers("2026-10-26", 100);
     store.recordFollowers("2026-10-26", 105);
     store.recordFollowers("2026-10-27", 110);
