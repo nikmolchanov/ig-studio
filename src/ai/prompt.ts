@@ -45,26 +45,57 @@ export function buildArgs({ prompt, pluginDir, sessionId, language }: ArgsInput)
   ];
 }
 
+function dash(value: number | string | null | undefined): string {
+  return value == null ? "—" : String(value);
+}
+
 function percent(value: number | null): string {
   return value === null ? "—" : `${(value * 100).toFixed(1)}%`;
 }
 
-export function describeAccount(profile: Profile, ranked: RankedPost[]): string {
-  const rows = ranked.map((r, i) => {
-    const caption = r.post.caption.split("\n")[0]!.slice(0, 80).replace(/\|/g, "/");
-    const multiple = r.multiple === null ? "—" : `${r.multiple.toFixed(2)}x`;
-    const date = r.post.postedAt.toISOString().slice(0, 10);
-    return `| ${i + 1} | ${date} | ${r.post.surface} | ${multiple} | ${r.insights.views ?? "—"} | ${r.insights.reach ?? "—"} | ${r.post.likes} | ${r.post.comments} | ${r.insights.saved ?? "—"} | ${r.insights.shares ?? "—"} | ${percent(r.engagement)} | ${caption} | ${r.post.permalink} |`;
-  });
+function times(value: number | null): string {
+  return value === null ? "—" : `${value.toFixed(2)}x`;
+}
+
+function postRow(r: RankedPost, index: number): string {
+  const { post, insights } = r;
+  const caption = post.caption.split("\n")[0]!.slice(0, 80).replace(/\|/g, "/");
+  const cells = [
+    index + 1,
+    post.postedAt.toISOString().slice(0, 10),
+    post.surface,
+    times(r.multiple),
+    dash(insights.views),
+    dash(insights.reach),
+    post.likes,
+    post.comments,
+    dash(insights.saved),
+    dash(insights.shares),
+    percent(r.engagement),
+    caption,
+    post.permalink,
+  ];
+  return `| ${cells.join(" | ")} |`;
+}
+
+function profileLines(profile: Profile): string[] {
+  const bio = profile.biography.replace(/\n/g, " / ") || "—";
+  const link = profile.website ? ` · Link: ${profile.website}` : "";
   return [
     `## Account @${profile.username}`,
     `${profile.name} · ${profile.accountType} · followers ${profile.followers} · following ${profile.follows} · posts ${profile.mediaCount}`,
-    `Bio: ${profile.biography.replace(/\n/g, " / ") || "—"}${profile.website ? ` · Link: ${profile.website}` : ""}`,
+    `Bio: ${bio}${link}`,
+  ];
+}
+
+export function describeAccount(profile: Profile, ranked: RankedPost[]): string {
+  return [
+    ...profileLines(profile),
     "",
     "## Recent posts, ranked by outlier multiple (views, else reach, over the account median)",
     "| # | date | surface | multiple | views | reach | likes | comments | saves | shares | engagement | first line | link |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...rows,
+    ...ranked.map(postRow),
   ].join("\n");
 }
 

@@ -32,7 +32,7 @@ export class SkillRunner {
 
   constructor(store: Store, opts: RunnerOptions) {
     this.store = store;
-    this.opts = { spawn: defaultSpawn, ...opts };
+    this.opts = { ...opts, spawn: opts.spawn ?? defaultSpawn };
   }
 
   async start(skill: SkillId, request: string, context: string, onEvent: (e: StreamEvent) => void): Promise<AiRun> {

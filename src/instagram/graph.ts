@@ -54,7 +54,7 @@ export class GraphSource implements InstagramSource {
   private readonly opts: Required<GraphOptions>;
 
   constructor(opts: GraphOptions) {
-    this.opts = { fetch: globalThis.fetch, readFile, sleep, ...opts };
+    this.opts = { ...opts, fetch: opts.fetch ?? globalThis.fetch, readFile: opts.readFile ?? readFile, sleep: opts.sleep ?? sleep };
   }
 
   async profile(): Promise<Profile> {

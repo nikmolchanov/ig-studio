@@ -50,40 +50,63 @@ function openStream(res: Response): (event: string, data: unknown) => void {
   return (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+function uploader(dir: string): multer.Multer {
+  const safeName = (original: string) => `${randomUUID().slice(0, 8)}-${basename(original).replace(/[^\w.-]/g, "_")}`;
+  return multer({
+    storage: multer.diskStorage({ destination: dir, filename: (_req, file, cb) => cb(null, safeName(file.originalname)) }),
+    limits: { fileSize: 1024 ** 3 },
+  });
+}
+
+/** The local path of an uploaded file, or a BadRequest when the name points elsewhere. */
+function uploadedFile(ctx: Context, name: string): string {
+  const path = resolve(ctx.uploadsDir, name);
+  if (!path.startsWith(resolve(ctx.uploadsDir) + sep) || !existsSync(path)) throw new BadRequest(`Unknown upload: ${name}`);
+  return path;
+}
+
+async function accountContext(ctx: Context): Promise<string> {
+  const source = ctx.source();
+  const posts = await source.posts(POSTS_FOR_STATS);
+  return describeAccount(await source.profile(), rankPosts(posts, await ctx.insights(posts)));
+}
+
+async function commentsContext(ctx: Context, postId: string): Promise<string> {
+  const source = ctx.source();
+  const post = (await source.posts(POSTS_FOR_STATS)).find((p) => p.id === postId);
+  return describeComments(post?.caption ?? "", await source.comments(postId));
+}
+
+function errorStatus(err: unknown): number {
+  if (err instanceof ZodError || err instanceof BadRequest) return 400;
+  return err instanceof InstagramError ? 502 : 500;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof ZodError) return z.prettifyError(err);
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Errors become JSON, or a final SSE event when a stream already started. */
+const onError: ErrorRequestHandler = (err, _req, res, _next) => {
+  const message = errorMessage(err);
+  if (res.headersSent) {
+    res.write(`event: error\ndata: ${JSON.stringify({ message })}\n\n`);
+    res.end();
+    return;
+  }
+  res.status(errorStatus(err)).json({ error: message });
+};
+
 export function createApp(ctx: Context): express.Express {
   const app = express();
   const skills = loadSkills(ctx.config.pluginDir);
-  const upload = multer({
-    storage: multer.diskStorage({
-      destination: ctx.uploadsDir,
-      filename: (_req, file, cb) => cb(null, `${randomUUID().slice(0, 8)}-${basename(file.originalname).replace(/[^\w.-]/g, "_")}`),
-    }),
-    limits: { fileSize: 1024 ** 3 },
-  });
+  const upload = uploader(ctx.uploadsDir);
 
   app.use(express.json({ limit: "1mb" }));
   app.use(express.static(join(import.meta.dirname, "../../public")));
   app.use("/media", express.static(ctx.uploadsDir));
   app.use("/vendor/marked", express.static(join(import.meta.dirname, "../../node_modules/marked/lib")));
-
-  /** The local path of an uploaded file, or a BadRequest when the name points elsewhere. */
-  function uploadedFile(name: string): string {
-    const path = resolve(ctx.uploadsDir, name);
-    if (!path.startsWith(resolve(ctx.uploadsDir) + sep) || !existsSync(path)) throw new BadRequest(`Unknown upload: ${name}`);
-    return path;
-  }
-
-  async function accountContext(): Promise<string> {
-    const source = ctx.source();
-    const posts = await source.posts(POSTS_FOR_STATS);
-    return describeAccount(await source.profile(), rankPosts(posts, await ctx.insights(posts)));
-  }
-
-  async function commentsContext(postId: string): Promise<string> {
-    const source = ctx.source();
-    const post = (await source.posts(POSTS_FOR_STATS)).find((p) => p.id === postId);
-    return describeComments(post?.caption ?? "", await source.comments(postId));
-  }
 
   app.get("/api/status", async (_req, res) => {
     const source = ctx.source();
@@ -108,11 +131,7 @@ export function createApp(ctx: Context): express.Express {
 
   app.put("/api/settings", (req, res) => {
     const { token, ...rest } = settingsSchema.parse(req.body);
-    if (token !== undefined) {
-      ctx.store.setSetting("token", token || null);
-      ctx.store.setSetting("tokenUpdatedAt", token ? ctx.now().toISOString() : null);
-      ctx.forgetCache();
-    }
+    if (token !== undefined) ctx.storeToken(token);
     for (const [key, value] of Object.entries(rest)) ctx.store.setSetting(key, value || null);
     res.json({ ok: true });
   });
@@ -121,8 +140,7 @@ export function createApp(ctx: Context): express.Express {
     const graph = ctx.graph();
     if (!graph) throw new BadRequest("Токен не задан");
     const { token, expiresInSeconds } = await graph.refreshToken();
-    ctx.store.setSetting("token", token);
-    ctx.store.setSetting("tokenUpdatedAt", ctx.now().toISOString());
+    ctx.storeToken(token);
     res.json({ ok: true, expiresInSeconds });
   });
 
@@ -187,7 +205,7 @@ export function createApp(ctx: Context): express.Express {
   app.post("/api/publish", async (req, res) => {
     const body = publishSchema.parse(req.body);
     const request: PublishRequest =
-      body.request.kind === "reel" ? { ...body.request, videoFile: uploadedFile(body.request.videoFile) } : body.request;
+      body.request.kind === "reel" ? { ...body.request, videoFile: uploadedFile(ctx, body.request.videoFile) } : body.request;
     const dueAt = body.dueAt ? new Date(body.dueAt) : ctx.now();
     const id = ctx.scheduler.schedule(request, dueAt);
     if (dueAt <= ctx.now()) await ctx.scheduler.tick(ctx.now());
@@ -216,7 +234,7 @@ export function createApp(ctx: Context): express.Express {
 
   app.post("/api/ai/runs", async (req, res) => {
     const body = runSchema.parse(req.body);
-    const parts = [body.includeAccount ? await accountContext() : "", body.postId ? await commentsContext(body.postId) : ""];
+    const parts = [body.includeAccount ? await accountContext(ctx) : "", body.postId ? await commentsContext(ctx, body.postId) : ""];
     const send = openStream(res);
     const run = await ctx.runner().start(body.skill, body.request, parts.filter(Boolean).join("\n\n"), (e: StreamEvent) => send(e.type, e));
     send("done", run);
@@ -256,16 +274,6 @@ export function createApp(ctx: Context): express.Express {
     res.json({ ok: true });
   });
 
-  const onError: ErrorRequestHandler = (err, _req, res, _next) => {
-    const message = err instanceof ZodError ? z.prettifyError(err) : err instanceof Error ? err.message : String(err);
-    const status = err instanceof ZodError || err instanceof BadRequest ? 400 : err instanceof InstagramError ? 502 : 500;
-    if (res.headersSent) {
-      res.write(`event: error\ndata: ${JSON.stringify({ message })}\n\n`);
-      res.end();
-      return;
-    }
-    res.status(status).json({ error: message });
-  };
   app.use(onError);
   return app;
 }

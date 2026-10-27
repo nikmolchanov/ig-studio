@@ -20,16 +20,29 @@ const lineSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("result"), is_error: z.boolean().default(false), result: z.string().default("") }),
 ]);
 
-function toEvents(line: z.infer<typeof lineSchema>): StreamEvent[] {
+type Line = z.infer<typeof lineSchema>;
+
+function systemEvents(line: Extract<Line, { type: "system" }>): StreamEvent[] {
+  return line.subtype === "init" && line.session_id ? [{ type: "session", id: line.session_id }] : [];
+}
+
+function deltaEvents(line: Extract<Line, { type: "stream_event" }>): StreamEvent[] {
+  const delta = line.event.delta;
+  return delta?.type === "text_delta" && delta.text ? [{ type: "delta", text: delta.text }] : [];
+}
+
+function toolEvents(line: Extract<Line, { type: "assistant" }>): StreamEvent[] {
+  return line.message.content.flatMap((c) => (c.type === "tool_use" && c.name ? [{ type: "tool" as const, name: c.name }] : []));
+}
+
+function toEvents(line: Line): StreamEvent[] {
   switch (line.type) {
     case "system":
-      return line.subtype === "init" && line.session_id ? [{ type: "session", id: line.session_id }] : [];
-    case "stream_event": {
-      const text = line.event.delta?.type === "text_delta" ? line.event.delta.text : undefined;
-      return text ? [{ type: "delta", text }] : [];
-    }
+      return systemEvents(line);
+    case "stream_event":
+      return deltaEvents(line);
     case "assistant":
-      return line.message.content.flatMap((c) => (c.type === "tool_use" && c.name ? [{ type: "tool" as const, name: c.name }] : []));
+      return toolEvents(line);
     case "result":
       return [{ type: "result", text: line.result, isError: line.is_error }];
   }

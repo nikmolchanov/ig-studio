@@ -6,7 +6,6 @@ import { createContext } from "./context.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const TICK_MS = 30_000;
-const REFRESH_AFTER_MS = 7 * 86_400_000;
 
 const dataDir = process.env.DATA_DIR ?? join(ROOT, "data");
 const localClaude = join(homedir(), ".local/bin/claude");
@@ -18,19 +17,9 @@ const ctx = createContext({
   claudeBin: process.env.CLAUDE_BIN ?? (existsSync(localClaude) ? localClaude : "claude"),
 });
 
-/** Long-lived tokens last 60 days; refreshing weekly keeps them alive while the app runs. */
-async function refreshTokenIfOld(): Promise<void> {
-  const graph = ctx.graph();
-  const updated = ctx.store.getSetting("tokenUpdatedAt");
-  if (!graph || (updated && Date.now() - Date.parse(updated) < REFRESH_AFTER_MS)) return;
-  const { token } = await graph.refreshToken();
-  ctx.store.setSetting("token", token);
-  ctx.store.setSetting("tokenUpdatedAt", new Date().toISOString());
-}
-
 function background(): void {
   ctx.scheduler.tick().catch((e) => console.error("scheduler:", e));
-  refreshTokenIfOld().catch((e) => console.error("token refresh:", e instanceof Error ? e.message : e));
+  ctx.refreshTokenIfOld().catch((e) => console.error("token refresh:", e instanceof Error ? e.message : e));
 }
 
 const port = Number(process.env.PORT ?? 4321);

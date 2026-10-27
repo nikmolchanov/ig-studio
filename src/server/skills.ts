@@ -2,14 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SKILL_IDS, type SkillId } from "../domain/types.ts";
 
+/** Reads `name` and `description` (one line or a folded `>-` block) from SKILL.md frontmatter. */
 export function parseSkillMeta(text: string): { name: string; description: string } {
   const front = text.split(/^---$/m)[1] ?? "";
   const name = /^name:\s*(.+)$/m.exec(front)?.[1]?.trim() ?? "";
-  const lines = front.split("\n");
-  const start = lines.findIndex((l) => l.startsWith("description:"));
-  const inline = lines[start]?.replace(/^description:\s*>?-?\s*/, "") ?? "";
-  const folded = lines.slice(start + 1).filter((l) => /^\s+\S/.test(l)).map((l) => l.trim());
-  return { name, description: [inline, ...folded].filter(Boolean).join(" ") };
+  const block = /^description:[ \t]*(?:>-?)?[ \t]*(.*)\n((?:[ \t]+\S.*\n?)*)/m.exec(front);
+  const words = block ? [block[1]!, ...block[2]!.split("\n").map((l) => l.trim())] : [];
+  return { name, description: words.filter(Boolean).join(" ") };
 }
 
 export interface SkillInfo {

@@ -12,7 +12,8 @@ import { parseSkillMeta } from "../src/server/skills.ts";
 
 const now = new Date("2026-10-27T12:00:00Z");
 
-const silentSpawn: Spawn = () => {
+const silentSpawn: Spawn = (_bin, args) => {
+  spawnedArgs.push(args);
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
   setImmediate(() => {
     child.stdout.end(
@@ -23,6 +24,8 @@ const silentSpawn: Spawn = () => {
   });
   return child;
 };
+
+const spawnedArgs: string[][] = [];
 
 function setup(fetch?: typeof globalThis.fetch) {
   const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
@@ -59,6 +62,29 @@ describe("status and settings", () => {
     const { app } = setup();
     const res = await request(app).put("/api/settings").send({ token: 5 }).expect(400);
     expect(res.body.error).toBeTruthy();
+  });
+});
+
+describe("token refresh", () => {
+  const refreshed = (async () => new Response(JSON.stringify({ access_token: "NEW", expires_in: 5184000 }))) as typeof globalThis.fetch;
+
+  it("does nothing without a token or with a token younger than a week", async () => {
+    const { ctx } = setup(refreshed);
+    expect(await ctx.refreshTokenIfOld()).toBe(false);
+    ctx.store.setSetting("token", "OLD");
+    ctx.store.setSetting("tokenUpdatedAt", "2026-10-25T12:00:00Z");
+    expect(await ctx.refreshTokenIfOld()).toBe(false);
+    expect(ctx.store.getSetting("token")).toBe("OLD");
+  });
+
+  it("refreshes a token older than a week, or one with no update time", async () => {
+    const { ctx } = setup(refreshed);
+    ctx.store.setSetting("token", "OLD");
+    expect(await ctx.refreshTokenIfOld()).toBe(true);
+    expect(ctx.store.getSetting("token")).toBe("NEW");
+    expect(ctx.store.getSetting("tokenUpdatedAt")).toBe(now.toISOString());
+    ctx.store.setSetting("tokenUpdatedAt", "2026-10-19T12:00:00Z");
+    expect(await ctx.refreshTokenIfOld()).toBe(true);
   });
 });
 
@@ -189,6 +215,16 @@ describe("skills, AI and voice", () => {
     expect((await request(app).get(`/api/ai/runs/${runs[0].id}`)).body.turns).toHaveLength(4);
   });
 
+  it("passes the chosen post's comments to the skill as untrusted data", async () => {
+    const { app } = setup();
+    await request(app).post("/api/ai/runs").send({ skill: "ig-reply", request: "Ответы", postId: "demo-1" }).expect(200);
+    const prompt = spawnedArgs.at(-1)![1]!;
+    expect(prompt).toContain("/instagram-agent:ig-reply");
+    expect(prompt).toContain('"id": "demo-1-c1"');
+    expect(prompt).toContain('"untrusted": true');
+    expect(prompt).not.toContain("## Account");
+  });
+
   it("rejects an unknown skill", async () => {
     const { app } = setup();
     await request(app).post("/api/ai/runs").send({ skill: "ig-hack", request: "x" }).expect(400);
@@ -209,5 +245,11 @@ describe("parseSkillMeta", () => {
   it("reads a folded description from the frontmatter", () => {
     const text = "---\nname: ig-x\ndescription: >-\n  First line\n  second line.\n---\n# body";
     expect(parseSkillMeta(text)).toEqual({ name: "ig-x", description: "First line second line." });
+  });
+  it("reads a one-line description", () => {
+    expect(parseSkillMeta("---\ndescription: Short one.\nname: ig-y\n---\n")).toEqual({ name: "ig-y", description: "Short one." });
+  });
+  it("returns empty fields when there is no frontmatter", () => {
+    expect(parseSkillMeta("# just a heading")).toEqual({ name: "", description: "" });
   });
 });
