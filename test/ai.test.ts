@@ -206,3 +206,15 @@ it("keeps an empty successful answer as empty, not as a failure", async () => {
   const run = await new SkillRunner(store, { ...runnerOpts, spawn }).start("ig-reel", "идея", "", () => {});
   expect(store.run(run.id)!.turns.at(-1)!.text).toBe("");
 });
+
+describe("guidelines in the prompt", () => {
+  it("puts the guidelines after the request and before the account data", () => {
+    const prompt = buildPrompt("ig-reel", "идея", "## Account @me", "## Guidelines: X");
+    expect(prompt.indexOf("идея")).toBeLessThan(prompt.indexOf("## Guidelines: X"));
+    expect(prompt.indexOf("## Guidelines: X")).toBeLessThan(prompt.indexOf("## Account @me"));
+    expect(prompt).toContain("Guidelines to follow");
+  });
+  it("leaves the guidelines section out when there are none", () => {
+    expect(buildPrompt("ig-reel", "идея", "", "")).not.toContain("Guidelines to follow");
+  });
+});

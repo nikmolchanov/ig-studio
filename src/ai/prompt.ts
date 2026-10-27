@@ -3,8 +3,9 @@ import type { Comment, Profile, SkillId } from "../domain/types.ts";
 
 const TOOLS = ["Skill", "Read", "Write", "Edit", "Glob", "Grep", "Bash(python3:*)", "WebSearch", "WebFetch"];
 
-export function buildPrompt(skill: SkillId, request: string, context: string): string {
+export function buildPrompt(skill: SkillId, request: string, context: string, guidelines = ""): string {
   const parts = [`/instagram-agent:${skill}`, "", request.trim()];
+  if (guidelines.trim()) parts.push("", "---", "Guidelines to follow (research findings the user chose to apply):", "", guidelines.trim());
   if (context.trim()) parts.push("", "---", "Context from the user's own Instagram account (read-only data):", "", context.trim());
   return parts.join("\n");
 }

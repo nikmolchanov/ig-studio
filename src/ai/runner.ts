@@ -35,10 +35,10 @@ export class SkillRunner {
     this.opts = { ...opts, spawn: opts.spawn ?? defaultSpawn };
   }
 
-  async start(skill: SkillId, request: string, context: string, onEvent: (e: StreamEvent) => void): Promise<AiRun> {
+  async start(skill: SkillId, request: string, context: string, onEvent: (e: StreamEvent) => void, guidelines = ""): Promise<AiRun> {
     const now = new Date();
     const run: AiRun = { id: randomUUID(), skill, title: request.trim().slice(0, 80), sessionId: null, turns: [], createdAt: now, updatedAt: now };
-    return this.exchange(run, request, buildPrompt(skill, request, context), onEvent);
+    return this.exchange(run, request, buildPrompt(skill, request, context, guidelines), onEvent);
   }
 
   async followUp(runId: string, message: string, onEvent: (e: StreamEvent) => void): Promise<AiRun> {
