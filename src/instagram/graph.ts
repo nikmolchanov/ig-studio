@@ -1,0 +1,196 @@
+// Instagram API with Instagram Login (graph.instagram.com).
+import { readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ZodError } from "zod";
+import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
+import {
+  containerStatusSchema,
+  errorSchema,
+  idSchema,
+  parseComment,
+  parseDaily,
+  parsePage,
+  parsePost,
+  parsePostInsights,
+  parseProfile,
+  refreshSchema,
+  uploadContainerSchema,
+} from "./parse.ts";
+import type { AccountMetric, InstagramSource } from "./source.ts";
+
+const HOST = "https://graph.instagram.com";
+const PROFILE_FIELDS =
+  "user_id,username,name,account_type,profile_picture_url,biography,website,followers_count,follows_count,media_count";
+const POST_FIELDS =
+  "id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count";
+const COMMENT_FIELDS = "id,text,username,timestamp,like_count,hidden,replies{id,text,username,timestamp}";
+const FULL_METRICS = "reach,views,saved,shares,total_interactions";
+const SAFE_METRICS = "reach,saved,total_interactions";
+const POLL_ATTEMPTS = 60;
+const POLL_INTERVAL_MS = 5000;
+const DAY_MS = 86_400_000;
+
+export class InstagramError extends Error {
+  readonly code: number | undefined;
+  constructor(message: string, code?: number) {
+    super(message);
+    this.name = "InstagramError";
+    this.code = code;
+  }
+}
+
+export interface GraphOptions {
+  token: string;
+  version: string;
+  fetch?: typeof fetch;
+  readFile?: (path: string) => Promise<Uint8Array>;
+  sleep?: (ms: number) => Promise<unknown>;
+}
+
+type Params = Record<string, string>;
+
+export class GraphSource implements InstagramSource {
+  readonly live = true;
+  private readonly opts: Required<GraphOptions>;
+
+  constructor(opts: GraphOptions) {
+    this.opts = { fetch: globalThis.fetch, readFile, sleep, ...opts };
+  }
+
+  async profile(): Promise<Profile> {
+    return this.parse(parseProfile, await this.get("me", { fields: PROFILE_FIELDS }));
+  }
+
+  async posts(limit: number): Promise<Post[]> {
+    const posts: Post[] = [];
+    let url: string | null = this.url("me/media", { fields: POST_FIELDS, limit: String(Math.min(limit, 100)) });
+    while (url && posts.length < limit) {
+      const page: { items: unknown[]; next: string | null } = this.parse(parsePage, await this.request(url));
+      posts.push(...page.items.map((item) => this.parse(parsePost, item)));
+      url = page.next;
+    }
+    return posts.slice(0, limit);
+  }
+
+  async postInsights(postId: string): Promise<PostInsights> {
+    try {
+      return this.parse(parsePostInsights, await this.get(`${postId}/insights`, { metric: FULL_METRICS }));
+    } catch (e) {
+      if (!(e instanceof InstagramError)) throw e;
+      return this.parse(parsePostInsights, await this.get(`${postId}/insights`, { metric: SAFE_METRICS }));
+    }
+  }
+
+  async accountDaily(metric: AccountMetric, days: number, now = new Date()): Promise<DailyValue[]> {
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const since = String((today - days * DAY_MS) / 1000);
+    const until = String(today / 1000);
+    return this.parse(parseDaily, await this.get("me/insights", { metric, period: "day", since, until }));
+  }
+
+  async comments(postId: string): Promise<Comment[]> {
+    const page = this.parse(parsePage, await this.get(`${postId}/comments`, { fields: COMMENT_FIELDS, limit: "50" }));
+    return page.items.map((c) => this.parse((raw) => parseComment(raw, postId), c));
+  }
+
+  async reply(commentId: string, text: string): Promise<string> {
+    return this.parse(idSchema.parse, await this.post(`${commentId}/replies`, { message: text })).id;
+  }
+
+  async setHidden(commentId: string, hidden: boolean): Promise<void> {
+    await this.post(commentId, { hide: String(hidden) });
+  }
+
+  async publish(request: PublishRequest, containerId: string | null, onContainer: (id: string) => void): Promise<string> {
+    let id = containerId;
+    if (!id) {
+      id = await this.createContainer(request);
+      onContainer(id);
+    }
+    await this.waitUntilFinished(id);
+    return this.parse(idSchema.parse, await this.post("me/media_publish", { creation_id: id })).id;
+  }
+
+  async refreshToken(): Promise<{ token: string; expiresInSeconds: number }> {
+    const url = `${HOST}/refresh_access_token?${new URLSearchParams({ grant_type: "ig_refresh_token", access_token: this.opts.token })}`;
+    const r = this.parse(refreshSchema.parse, await this.request(url, { method: "GET" }, false));
+    return { token: r.access_token, expiresInSeconds: r.expires_in };
+  }
+
+  private async createContainer(request: PublishRequest): Promise<string> {
+    switch (request.kind) {
+      case "image":
+        return this.container({ image_url: request.imageUrl, caption: request.caption });
+      case "reel":
+        return this.uploadReel(request.videoFile, request.caption, request.shareToFeed);
+      case "carousel": {
+        const children: string[] = [];
+        for (const item of request.items) {
+          const media: Params = item.kind === "image" ? { image_url: item.url } : { media_type: "VIDEO", video_url: item.url };
+          const child = await this.container({ ...media, is_carousel_item: "true" });
+          await this.waitUntilFinished(child);
+          children.push(child);
+        }
+        return this.container({ media_type: "CAROUSEL", children: children.join(","), caption: request.caption });
+      }
+    }
+  }
+
+  private async container(params: Params): Promise<string> {
+    return this.parse(idSchema.parse, await this.post("me/media", params)).id;
+  }
+
+  private async uploadReel(file: string, caption: string, shareToFeed: boolean): Promise<string> {
+    const params = { media_type: "REELS", upload_type: "resumable", caption, share_to_feed: String(shareToFeed) };
+    const created = this.parse(uploadContainerSchema.parse, await this.post("me/media", params));
+    const bytes = new Uint8Array(await this.opts.readFile(file));
+    const uri = created.uri ?? `https://rupload.facebook.com/ig-api-upload/${this.opts.version}/${created.id}`;
+    const headers = { Authorization: `OAuth ${this.opts.token}`, offset: "0", file_size: String(bytes.length) };
+    await this.request(uri, { method: "POST", headers, body: bytes }, false);
+    return created.id;
+  }
+
+  private async waitUntilFinished(containerId: string): Promise<void> {
+    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
+      const s = this.parse(containerStatusSchema.parse, await this.get(containerId, { fields: "status_code,status" }));
+      if (s.status_code === "FINISHED") return;
+      if (s.status_code === "PUBLISHED") throw new InstagramError(`Container ${containerId} is already published`);
+      if (s.status_code !== "IN_PROGRESS") throw new InstagramError(s.status ?? `Container ${containerId}: ${s.status_code}`);
+      await this.opts.sleep(POLL_INTERVAL_MS);
+    }
+    throw new InstagramError(`Container ${containerId} did not finish processing in time`);
+  }
+
+  private url(path: string, params: Params): string {
+    return `${HOST}/${this.opts.version}/${path}?${new URLSearchParams(params)}`;
+  }
+
+  private get(path: string, params: Params): Promise<unknown> {
+    return this.request(this.url(path, params));
+  }
+
+  private post(path: string, params: Params): Promise<unknown> {
+    const init = { method: "POST", body: new URLSearchParams(params).toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" } };
+    return this.request(`${HOST}/${this.opts.version}/${path}`, init);
+  }
+
+  private async request(url: string, init: RequestInit = {}, bearer = true): Promise<unknown> {
+    const headers = { ...(init.headers as Record<string, string>), ...(bearer ? { Authorization: `Bearer ${this.opts.token}` } : {}) };
+    const response = await this.opts.fetch(url, { ...init, headers });
+    const body: unknown = await response.json().catch(() => ({}));
+    const error = errorSchema.safeParse(body);
+    if (error.success) throw new InstagramError(error.data.error.message, error.data.error.code);
+    if (!response.ok) throw new InstagramError(`Instagram returned HTTP ${response.status}`);
+    return body;
+  }
+
+  /** Every response passes through here, so a shape mismatch is always an InstagramError. */
+  private parse<T>(read: (raw: unknown) => T, body: unknown): T {
+    try {
+      return read(body);
+    } catch (e) {
+      if (e instanceof ZodError) throw new InstagramError(`Unexpected response from Instagram: ${e.message}`);
+      throw e;
+    }
+  }
+}

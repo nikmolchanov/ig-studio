@@ -1,0 +1,257 @@
+import { describe, expect, it } from "vitest";
+import { GraphSource, InstagramError } from "../src/instagram/graph.ts";
+
+interface Call {
+  method: string;
+  url: URL;
+  body: string | null;
+  headers: Record<string, string>;
+}
+
+type Route = (call: Call) => unknown;
+
+function fakeFetch(routes: Record<string, Route>) {
+  const calls: Call[] = [];
+  const fetch = async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const body = init?.body == null ? null : init.body instanceof Uint8Array ? `<${init.body.length} bytes>` : String(init.body);
+    const call = { method, url, body, headers: (init?.headers ?? {}) as Record<string, string> };
+    calls.push(call);
+    const key = `${method} ${url.host}${url.pathname}`;
+    const route = routes[key];
+    if (!route) return new Response(JSON.stringify({ error: { message: `no route ${key}` } }), { status: 404 });
+    const result = route(call);
+    const status = (result as { error?: unknown }).error ? 400 : 200;
+    return new Response(JSON.stringify(result), { status });
+  };
+  return { fetch: fetch as typeof globalThis.fetch, calls };
+}
+
+function source(routes: Record<string, Route>, extra: Partial<ConstructorParameters<typeof GraphSource>[0]> = {}) {
+  const fake = fakeFetch(routes);
+  const graph = new GraphSource({
+    token: "TOKEN",
+    version: "v23.0",
+    fetch: fake.fetch,
+    readFile: async () => new Uint8Array(10),
+    sleep: async () => {},
+    ...extra,
+  });
+  return { graph, calls: fake.calls };
+}
+
+const G = "graph.instagram.com/v23.0";
+
+describe("GraphSource reading", () => {
+  it("reads the profile with a bearer token and maps it to the domain", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me`]: () => ({
+        user_id: "1784",
+        username: "nikita",
+        name: "Nikita",
+        account_type: "MEDIA_CREATOR",
+        followers_count: 1200,
+        follows_count: 80,
+        media_count: 42,
+      }),
+    });
+    const profile = await graph.profile();
+    expect(profile).toMatchObject({ id: "1784", username: "nikita", followers: 1200, biography: "", pictureUrl: null });
+    expect(calls[0]!.headers.Authorization).toBe("Bearer TOKEN");
+    expect(calls[0]!.url.searchParams.get("access_token")).toBeNull();
+  });
+
+  it("follows paging until it has enough posts", async () => {
+    const page = (ids: string[], next?: string) => ({
+      data: ids.map((id) => ({
+        id,
+        media_type: "VIDEO",
+        media_product_type: "REELS",
+        permalink: `https://instagram.com/reel/${id}`,
+        timestamp: "2026-10-01T10:00:00+0000",
+        like_count: 5,
+        comments_count: 1,
+      })),
+      paging: next ? { cursors: { after: next }, next: `https://graph.instagram.com/v23.0/me/media?after=${next}` } : {},
+    });
+    const { graph } = source({
+      [`GET ${G}/me/media`]: (c) => (c.url.searchParams.get("after") ? page(["c"]) : page(["a", "b"], "X")),
+    });
+    const posts = await graph.posts(3);
+    expect(posts.map((p) => p.id)).toEqual(["a", "b", "c"]);
+    expect(posts[0]!.postedAt.toISOString()).toBe("2026-10-01T10:00:00.000Z");
+    expect(posts[0]!.caption).toBe("");
+  });
+
+  it("reads post insights and retries with the safe metric set when Instagram rejects one", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/m1/insights`]: (c) =>
+        c.url.searchParams.get("metric")!.includes("views")
+          ? { error: { message: "unsupported metric", code: 100 } }
+          : { data: [{ name: "reach", values: [{ value: 300 }] }, { name: "saved", total_value: { value: 7 } }] },
+    });
+    expect(await graph.postInsights("m1")).toEqual({ reach: 300, saved: 7 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("reads daily account values", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me/insights`]: () => ({
+        data: [
+          {
+            name: "follower_count",
+            values: [
+              { value: 3, end_time: "2026-10-02T07:00:00+0000" },
+              { value: 5, end_time: "2026-10-03T07:00:00+0000" },
+            ],
+          },
+        ],
+      }),
+    });
+    const now = new Date("2026-10-04T00:00:00Z");
+    expect(await graph.accountDaily("follower_count", 2, now)).toEqual([
+      { date: "2026-10-02", value: 3 },
+      { date: "2026-10-03", value: 5 },
+    ]);
+    expect(calls[0]!.url.searchParams.get("period")).toBe("day");
+    expect(calls[0]!.url.searchParams.get("since")).toBe(String(Date.parse("2026-10-02T00:00:00Z") / 1000));
+  });
+
+  it("reads comments with their replies", async () => {
+    const { graph } = source({
+      [`GET ${G}/m1/comments`]: () => ({
+        data: [
+          {
+            id: "c1",
+            text: "How?",
+            username: "ann",
+            timestamp: "2026-10-01T10:00:00+0000",
+            like_count: 2,
+            hidden: false,
+            replies: { data: [{ id: "r1", text: "Like this", username: "nikita", timestamp: "2026-10-01T11:00:00+0000" }] },
+          },
+        ],
+      }),
+    });
+    const [comment] = await graph.comments("m1");
+    expect(comment).toMatchObject({ id: "c1", postId: "m1", author: "ann", text: "How?", likes: 2, hidden: false });
+    expect(comment!.replies[0]).toMatchObject({ id: "r1", author: "nikita" });
+  });
+
+  it("turns an Instagram error body into an InstagramError with its message", async () => {
+    const { graph } = source({ [`GET ${G}/me`]: () => ({ error: { message: "Invalid OAuth access token", code: 190 } }) });
+    await expect(graph.profile()).rejects.toThrow(new InstagramError("Invalid OAuth access token", 190));
+  });
+
+  it("rejects a response that does not have the expected shape", async () => {
+    const { graph } = source({ [`GET ${G}/me`]: () => ({ username: 5 }) });
+    await expect(graph.profile()).rejects.toThrow(/Unexpected response/);
+  });
+});
+
+describe("GraphSource writing", () => {
+  it("replies to a comment and hides one", async () => {
+    const { graph, calls } = source({
+      [`POST ${G}/c1/replies`]: () => ({ id: "r9" }),
+      [`POST ${G}/c2`]: () => ({ success: true }),
+    });
+    expect(await graph.reply("c1", "Thanks!")).toBe("r9");
+    await graph.setHidden("c2", true);
+    expect(new URLSearchParams(calls[0]!.body!).get("message")).toBe("Thanks!");
+    expect(new URLSearchParams(calls[1]!.body!).get("hide")).toBe("true");
+  });
+
+  it("publishes an image: container, wait until finished, publish", async () => {
+    let polls = 0;
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: "cont1" }),
+      [`GET ${G}/cont1`]: () => ({ status_code: ++polls < 2 ? "IN_PROGRESS" : "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "media1" }),
+    });
+    const seen: string[] = [];
+    const id = await graph.publish({ kind: "image", imageUrl: "https://x/y.jpg", caption: "hi" }, null, (c) => seen.push(c));
+    expect(id).toBe("media1");
+    expect(seen).toEqual(["cont1"]);
+    const create = new URLSearchParams(calls[0]!.body!);
+    expect(create.get("image_url")).toBe("https://x/y.jpg");
+    expect(create.get("caption")).toBe("hi");
+    expect(new URLSearchParams(calls.at(-1)!.body!).get("creation_id")).toBe("cont1");
+  });
+
+  it("uploads a reel from a local file with the resumable protocol", async () => {
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: "cont2", uri: "https://rupload.facebook.com/ig-api-upload/v23.0/cont2" }),
+      [`POST rupload.facebook.com/ig-api-upload/v23.0/cont2`]: () => ({ success: true }),
+      [`GET ${G}/cont2`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "media2" }),
+    });
+    const id = await graph.publish({ kind: "reel", videoFile: "/tmp/v.mp4", caption: "c", shareToFeed: true }, null, () => {});
+    expect(id).toBe("media2");
+    const create = new URLSearchParams(calls[0]!.body!);
+    expect(create.get("media_type")).toBe("REELS");
+    expect(create.get("upload_type")).toBe("resumable");
+    expect(create.get("share_to_feed")).toBe("true");
+    const upload = calls[1]!;
+    expect(upload.headers).toMatchObject({ Authorization: "OAuth TOKEN", offset: "0", file_size: "10" });
+    expect(upload.body).toBe("<10 bytes>");
+  });
+
+  it("publishes a carousel from child containers", async () => {
+    let n = 0;
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: `cont${++n}` }),
+      [`GET ${G}/cont1`]: () => ({ status_code: "FINISHED" }),
+      [`GET ${G}/cont2`]: () => ({ status_code: "FINISHED" }),
+      [`GET ${G}/cont3`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "media3" }),
+    });
+    const id = await graph.publish(
+      { kind: "carousel", caption: "c", items: [{ kind: "image", url: "https://a" }, { kind: "video", url: "https://b" }] },
+      null,
+      () => {},
+    );
+    expect(id).toBe("media3");
+    const creates = calls.filter((c) => c.method === "POST" && c.url.pathname.endsWith("/me/media")).map((c) => new URLSearchParams(c.body!));
+    expect(creates[0]!.get("is_carousel_item")).toBe("true");
+    expect(creates[1]!.get("media_type")).toBe("VIDEO");
+    expect(creates[1]!.get("video_url")).toBe("https://b");
+    expect(creates[2]!.get("media_type")).toBe("CAROUSEL");
+    expect(creates[2]!.get("children")).toBe("cont1,cont2");
+  });
+
+  it("resumes from an existing container instead of creating a second one", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/old`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "media4" }),
+    });
+    expect(await graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "old", () => {})).toBe("media4");
+    expect(calls.some((c) => c.url.pathname.endsWith("/me/media"))).toBe(false);
+  });
+
+  it("does not publish twice when the container is already published", async () => {
+    const { graph, calls } = source({ [`GET ${G}/old`]: () => ({ status_code: "PUBLISHED", id: "old" }) });
+    await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "old", () => {})).rejects.toThrow(
+      /already published/,
+    );
+    expect(calls.some((c) => c.url.pathname.endsWith("media_publish"))).toBe(false);
+  });
+
+  it("fails when processing ends in an error", async () => {
+    const { graph } = source({
+      [`POST ${G}/me/media`]: () => ({ id: "bad" }),
+      [`GET ${G}/bad`]: () => ({ status_code: "ERROR", status: "Error: video too short" }),
+    });
+    await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, null, () => {})).rejects.toThrow(
+      /video too short/,
+    );
+  });
+
+  it("refreshes the long-lived token", async () => {
+    const { graph, calls } = source({
+      [`GET graph.instagram.com/refresh_access_token`]: () => ({ access_token: "NEW", expires_in: 5184000 }),
+    });
+    expect(await graph.refreshToken()).toEqual({ token: "NEW", expiresInSeconds: 5184000 });
+    expect(calls[0]!.url.searchParams.get("grant_type")).toBe("ig_refresh_token");
+  });
+});
