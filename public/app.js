@@ -581,6 +581,57 @@ async function voicePage() {
     h("div", { class: "panel stack" }, editor, h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), status)));
 }
 
+/** Gets a token through a normal Instagram tab, for when Meta's token popup will not sign in. */
+function instagramLoginPanel(s, onConnected) {
+  const appId = h("input", { value: s.igAppId, placeholder: "Instagram App ID (цифры)", inputmode: "numeric" });
+  const secret = h("input", { type: "password", autocomplete: "off", placeholder: s.hasAppSecret ? "•••••• (сохранён — введите новый, чтобы заменить)" : "Секрет приложения Instagram" });
+  const redirect = h("input", { value: s.redirectUri });
+  const pasted = h("input", { placeholder: "https://localhost/ig-studio/callback?code=…" });
+  const status = h("div", {});
+  const saveApp = async () => {
+    const body = { igAppId: appId.value.trim(), redirectUri: redirect.value.trim() };
+    if (secret.value.trim()) body.igAppSecret = secret.value.trim();
+    await api("/api/settings", { method: "PUT", body });
+    secret.value = "";
+  };
+  const open = async (e) => {
+    const done = busy(e.target, "Открываю…");
+    try {
+      await saveApp();
+      window.open((await api("/api/auth/url")).url, "_blank", "noopener");
+      status.replaceChildren(h("span", { class: "muted" }, "Разрешите доступ во вкладке Instagram, затем скопируйте адрес открывшейся страницы и вставьте ниже."));
+    } catch (err) {
+      status.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  };
+  const exchange = async (e) => {
+    const done = busy(e.target, "Получаю токен…");
+    try {
+      const res = await api("/api/auth/exchange", { method: "POST", body: { pasted: pasted.value } });
+      pasted.value = "";
+      status.replaceChildren(h("span", { class: "ok" }, `Подключено: @${res.username}. Токен действует ${Math.round(res.expiresInSeconds / 86400)} дней и продлевается сам.`));
+      await onConnected();
+    } catch (err) {
+      status.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  };
+  const field = (label, el, hint) => h("div", {}, h("label", {}, label), el, hint ? h("div", { class: "muted small" }, hint) : null);
+  return h("div", { class: "panel stack" },
+    h("h2", { style: "margin-top:0" }, "Вход через Instagram"),
+    h("p", { class: "muted small" }, "Если окно «Сгенерировать маркер» в кабинете Meta не даёт войти. Значения — на странице «Настройка API для входа в Instagram» вашего приложения."),
+    field("Instagram App ID", appId),
+    field("Секрет приложения Instagram", secret, "Хранится только локально и в браузер обратно не отдаётся."),
+    field("Адрес перенаправления", redirect, "Ровно этот адрес добавьте в Meta: «Настройка входа для компаний» → OAuth redirect URIs."),
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: open }, "1. Открыть вход Instagram")),
+    field("2. Адрес страницы после «Разрешить»", pasted, "Страница localhost не откроется — это нормально. Скопируйте адрес из адресной строки целиком."),
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: exchange }, "Получить токен")),
+    status);
+}
+
 async function settingsPage() {
   const s = await api("/api/settings");
   const token = h("input", { type: "password", placeholder: s.hasToken ? "•••••• (сохранён — введите новый, чтобы заменить)" : "IGAA…", autocomplete: "off" });
@@ -621,7 +672,8 @@ async function settingsPage() {
   const field = (label, el, hint) => h("div", {}, h("label", {}, label), el, hint ? h("div", { class: "muted small" }, hint) : null);
   await check();
   return h("div", {}, h("h1", {}, "Настройки"),
-    h("div", { class: "panel stack" },
+    instagramLoginPanel(s, check),
+    h("div", { class: "panel stack", style: "margin-top:12px" },
       field("Access token Instagram", token, s.tokenUpdatedAt ? `Обновлён ${date(s.tokenUpdatedAt)}. Продлевается автоматически раз в неделю, пока приложение запущено.` : "Как получить — в README, раздел «Подключение Instagram»."),
       field("Версия Graph API", fields.apiVersion),
       field("Язык ответов AI", fields.language),

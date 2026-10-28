@@ -411,3 +411,44 @@ describe("playbook", () => {
     expect(rows[0].scorecard).toHaveProperty("advice");
   });
 });
+
+describe("login through a normal Instagram tab", () => {
+  it("keeps the app secret out of the settings it sends back", async () => {
+    const { app } = setup();
+    const before = (await request(app).get("/api/settings")).body;
+    expect(before).toMatchObject({ igAppId: "", hasAppSecret: false, redirectUri: "https://localhost/ig-studio/callback" });
+    await request(app).put("/api/settings").send({ igAppId: "123", igAppSecret: "S3CRET" }).expect(200);
+    const after = (await request(app).get("/api/settings")).body;
+    expect(after).toMatchObject({ igAppId: "123", hasAppSecret: true });
+    expect(JSON.stringify(after)).not.toContain("S3CRET");
+  });
+
+  it("builds the authorize link once the app id is set", async () => {
+    const { app } = setup();
+    await request(app).get("/api/auth/url").expect(400);
+    await request(app).put("/api/settings").send({ igAppId: "123" }).expect(200);
+    const { url } = (await request(app).get("/api/auth/url").expect(200)).body;
+    expect(new URL(url).searchParams.get("client_id")).toBe("123");
+    expect(new URL(url).searchParams.get("redirect_uri")).toBe("https://localhost/ig-studio/callback");
+  });
+
+  it("turns the pasted address into a stored 60-day token", async () => {
+    const fetch = (async (input: string | URL) => {
+      const url = String(input);
+      const body = url.includes("api.instagram.com/oauth/access_token")
+        ? { access_token: "SHORT", user_id: 1 }
+        : url.includes("graph.instagram.com/access_token")
+          ? { access_token: "LONG", expires_in: 5184000 }
+          : { user_id: "1784", username: "nicetas.leonidas" };
+      return new Response(JSON.stringify(body));
+    }) as typeof globalThis.fetch;
+    const { app, ctx } = setup(fetch);
+    await request(app).post("/api/auth/exchange").send({ pasted: "https://localhost/ig-studio/callback?code=C#_" }).expect(400);
+    await request(app).put("/api/settings").send({ igAppId: "123", igAppSecret: "S" }).expect(200);
+    const res = await request(app).post("/api/auth/exchange").send({ pasted: "https://localhost/ig-studio/callback?code=C#_" }).expect(200);
+    expect(res.body).toEqual({ ok: true, username: "nicetas.leonidas", expiresInSeconds: 5184000 });
+    expect(ctx.store.getSetting("token")).toBe("LONG");
+    const bad = await request(app).post("/api/auth/exchange").send({ pasted: "https://localhost/cb?x=1" }).expect(400);
+    expect(bad.body.error).toMatch(/No code/);
+  });
+});

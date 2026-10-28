@@ -11,6 +11,7 @@ import { lintCaption, lintOpening, PLAYBOOK, scorePosts, THRESHOLDS } from "../d
 import { analyze, nicheBrief } from "../domain/virality.ts";
 import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
 import { InstagramError } from "../instagram/graph.ts";
+import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth.ts";
 import type { Context } from "./context.ts";
 import { loadSkills } from "./skills.ts";
 
@@ -24,6 +25,9 @@ const settingsSchema = z.object({
   language: z.string().trim().min(1).optional(),
   publicBaseUrl: z.union([z.literal(""), z.url()]).optional(),
   claudeBin: z.string().trim().min(1).optional(),
+  igAppId: z.union([z.literal(""), z.string().regex(/^\d+$/)]).optional(),
+  igAppSecret: z.string().trim().optional(),
+  redirectUri: z.url().optional(),
 });
 
 const publishSchema = z.object({
@@ -50,6 +54,15 @@ const runSchema = z.object({
 const lintSchema = z.object({ opening: z.string().default(""), caption: z.string().default("") });
 
 class BadRequest extends Error {}
+
+/** Runs a parse of user input, turning its error into a 400. */
+function asBadRequest<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (e) {
+    throw new BadRequest(e instanceof Error ? e.message : String(e));
+  }
+}
 
 function openStream(res: Response): (event: string, data: unknown) => void {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
@@ -142,6 +155,9 @@ export function createApp(ctx: Context): express.Express {
       language: ctx.setting("language"),
       publicBaseUrl: ctx.setting("publicBaseUrl"),
       claudeBin: ctx.setting("claudeBin"),
+      igAppId: ctx.setting("igAppId"),
+      hasAppSecret: ctx.store.getSetting("igAppSecret") !== null,
+      redirectUri: ctx.setting("redirectUri"),
     });
   });
 
@@ -189,6 +205,22 @@ export function createApp(ctx: Context): express.Express {
     const ranked = rankPosts(posts, await ctx.insights(posts));
     const cards = scorePosts(ranked);
     res.json(ranked.map((r, rank) => ({ ...r, rank: rank + 1, scorecard: cards[r.post.id] })).sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!));
+  });
+
+  app.get("/api/auth/url", (_req, res) => {
+    const appId = ctx.setting("igAppId");
+    if (!appId) throw new BadRequest("Сначала укажите Instagram App ID");
+    res.json({ url: authorizeUrl(appId, ctx.setting("redirectUri")) });
+  });
+
+  app.post("/api/auth/exchange", async (req, res) => {
+    const { pasted } = z.object({ pasted: z.string() }).parse(req.body);
+    const app = { appId: ctx.setting("igAppId"), appSecret: ctx.store.getSetting("igAppSecret") ?? "", redirectUri: ctx.setting("redirectUri") };
+    if (!app.appId || !app.appSecret) throw new BadRequest("Сначала укажите Instagram App ID и секрет приложения");
+    const code = asBadRequest(() => codeFromRedirect(pasted));
+    const { token, expiresInSeconds } = await exchangeCode(app, code, ctx.config.fetch);
+    ctx.storeToken(token);
+    res.json({ ok: true, username: (await ctx.source().profile()).username, expiresInSeconds });
   });
 
   app.get("/api/playbook", (_req, res) => {

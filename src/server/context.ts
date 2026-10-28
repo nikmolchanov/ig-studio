@@ -21,7 +21,7 @@ export interface Config {
   fetch?: typeof fetch;
 }
 
-export const DEFAULTS = { apiVersion: "v23.0", language: "Russian" } as const;
+export const DEFAULTS = { apiVersion: "v23.0", language: "Russian", redirectUri: "https://localhost/ig-studio/callback" } as const;
 const INSIGHTS_TTL_MS = 10 * 60_000;
 /** Long-lived tokens last 60 days; refreshing weekly keeps them alive while the app runs. */
 const REFRESH_AFTER_MS = 7 * 86_400_000;
@@ -30,7 +30,7 @@ const VIEWS_POSTS = 25;
 /** Posts older than this have mostly settled; their views are not worth recording. */
 const VIEWS_MAX_AGE_MS = 7 * 86_400_000;
 
-type SettingKey = "apiVersion" | "language" | "publicBaseUrl" | "claudeBin";
+type SettingKey = "apiVersion" | "language" | "publicBaseUrl" | "claudeBin" | "igAppId" | "redirectUri";
 
 export interface Context {
   config: Config;
@@ -52,7 +52,7 @@ export interface Context {
 }
 
 function settingReader(store: Store, config: Config): (key: SettingKey) => string {
-  const fallbacks: Record<SettingKey, string> = { ...DEFAULTS, publicBaseUrl: "", claudeBin: config.claudeBin };
+  const fallbacks: Record<SettingKey, string> = { ...DEFAULTS, publicBaseUrl: "", claudeBin: config.claudeBin, igAppId: "" };
   return (key) => store.getSetting(key) || fallbacks[key];
 }
 
