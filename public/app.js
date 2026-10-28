@@ -200,6 +200,73 @@ async function postsPage() {
   return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Так ранжируют скиллы instagram-agent."), postsTable(rows));
 }
 
+const LEVELS = { low: ["низкий", "bad"], medium: ["средний", ""], high: ["высокий", "good"], very_high: ["очень высокий", "good"] };
+const TRENDS = { rising: "↑ растёт", falling: "↓ падает", steady: "→ ровно", new: "новая" };
+const SIGNALS = { views: "просмотры", pace: "темп", shares: "репосты", saves: "сохранения", comments: "комментарии", skip: "первые 3 с" };
+
+function liftTable(rows, columns) {
+  if (!rows.length) return h("p", { class: "muted" }, "Пока мало постов, чтобы сравнивать.");
+  return h(
+    "div",
+    { class: "panel table-wrap" },
+    h("table", {}, h("tr", {}, columns.map(([title, , cls]) => h("th", { class: cls ?? "" }, title))),
+      rows.map((r) => h("tr", {}, columns.map(([, cell, cls]) => h("td", { class: cls ?? "" }, cell(r)))))),
+  );
+}
+
+function drivers(row) {
+  const top = [...row.drivers].sort((a, b) => Math.abs(b.points) - Math.abs(a.points)).slice(0, 3);
+  return top.map((d) => h("span", { class: `tag ${d.points > 0 ? "good" : d.points < 0 ? "bad" : ""}` }, `${SIGNALS[d.signal]} ${d.points > 0 ? "+" : ""}${d.points}`));
+}
+
+function scoreTag(row) {
+  const [label, cls] = LEVELS[row.level];
+  return h("span", { class: `tag ${cls}`, title: label }, `${row.score} · ${label}`);
+}
+
+async function viralityPage() {
+  const { report, brief } = await api("/api/virality");
+  const n = report.normals;
+  const kpis = [
+    ["Норма рилса, просмотров", num(n.REELS && Math.round(n.REELS))],
+    ["Норма поста в ленте", num(n.FEED && Math.round(n.FEED))],
+    ["Взлётов (≥5× нормы)", pct(report.breakoutRate)],
+    ["Горячих постов сейчас", num(report.hotStreak.length)],
+  ];
+  const topicColumns = [
+    ["Тема", (t) => t.label],
+    ["Постов", (t) => t.posts, "num"],
+    ["К норме", (t) => multipleTag(t.lift), "num"],
+    ["Взлётов", (t) => t.breakouts, "num"],
+    ["Тренд", (t) => TRENDS[t.trend]],
+    ["Последний пост", (t) => `${t.lastPostedDaysAgo} дн. назад`],
+  ];
+  const postColumns = [
+    ["Индекс", scoreTag],
+    ["Публикация", (r) => [h("a", { href: r.post.permalink, target: "_blank", rel: "noreferrer" }, firstLine(r.post.caption, 60)),
+      h("div", { class: "muted small" }, `${SURFACES[r.post.surface] ?? r.post.surface} · ${date(r.post.postedAt)}${r.mature ? "" : " · свежий"}${r.breakout ? " · взлёт" : ""}`)]],
+    ["К норме", (r) => multipleTag(r.multiple), "num"],
+    ["Темп", (r) => multipleTag(r.pace), "num"],
+    ["Почему", (r) => h("div", { class: "row" }, drivers(r))],
+  ];
+  return h(
+    "div",
+    {},
+    h("h1", {}, "Виральность"),
+    h("p", { class: "muted" }, "Каждый пост сравнивается с вашей нормой — медианой последних 20 постов старше 48 часов. Индекс 0–100 складывается из просмотров к норме, репостов, сохранений, комментариев и досмотра первых 3 секунд."),
+    h("div", { class: "grid kpis" }, kpis.map(([label, value]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, label)))),
+    h("div", { class: "row spread" }, h("h2", {}, "Что делать"), h("button", { class: "primary", onclick: () => openStudio("ig-viral", brief) }, "Тренды ниши с ig-viral")),
+    h("div", { class: "panel" }, report.recommendations.length ? h("ul", { class: "stack" }, report.recommendations.map((r) => h("li", {}, r))) : h("p", { class: "muted" }, "Данных пока мало для выводов.")),
+    h("h2", {}, "Темы профиля"),
+    h("p", { class: "muted small" }, "Хэштеги и слова из подписей, которые встречаются хотя бы в двух постах. «К норме» — среднее по постам темы с поправкой на малое число постов."),
+    liftTable(report.topics, topicColumns),
+    h("h2", {}, "Формат"),
+    liftTable(report.traits, topicColumns.slice(0, 3)),
+    h("h2", {}, "Посты по индексу"),
+    liftTable(report.posts, postColumns),
+  );
+}
+
 function commentView(item, rerender) {
   const { comment, post } = item;
   const input = h("input", { placeholder: "Ваш ответ…" });
@@ -521,7 +588,7 @@ async function settingsPage() {
 
 // ---------- shell ----------
 
-const PAGES = { overview: overviewPage, posts: postsPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, studio: studioPage, voice: voicePage, settings: settingsPage };
+const PAGES = { overview: overviewPage, posts: postsPage, virality: viralityPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");

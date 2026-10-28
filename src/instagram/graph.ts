@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ZodError } from "zod";
-import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
+import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest, Surface } from "../domain/types.ts";
 import {
   containerStatusSchema,
   errorSchema,
@@ -13,6 +13,7 @@ import {
   parsePost,
   parsePostInsights,
   parseProfile,
+  parseReelInsights,
   refreshSchema,
   uploadContainerSchema,
 } from "./parse.ts";
@@ -26,6 +27,8 @@ const POST_FIELDS =
 const COMMENT_FIELDS = "id,text,username,timestamp,like_count,hidden,replies{id,text,username,timestamp}";
 const FULL_METRICS = "reach,views,saved,shares,total_interactions";
 const SAFE_METRICS = "reach,saved,total_interactions";
+// Asked separately: Meta marks these "in development", and a rejected one must not cost the views above.
+const REEL_METRICS = "reels_skip_rate,ig_reels_avg_watch_time";
 const POLL_ATTEMPTS = 60;
 const POLL_INTERVAL_MS = 5000;
 const DAY_MS = 86_400_000;
@@ -72,12 +75,34 @@ export class GraphSource implements InstagramSource {
     return posts.slice(0, limit);
   }
 
-  async postInsights(postId: string): Promise<PostInsights> {
+  async postInsights(postId: string, surface?: Surface): Promise<PostInsights> {
+    const base = await this.baseInsights(postId);
+    return surface === "REELS" ? { ...base, ...(await this.reelInsights(postId)) } : base;
+  }
+
+  private baseInsights(postId: string): Promise<PostInsights> {
+    return this.insightsOr(postId, FULL_METRICS, parsePostInsights, async () =>
+      this.parse(parsePostInsights, await this.get(`${postId}/insights`, { metric: SAFE_METRICS })),
+    );
+  }
+
+  /** Skip rate and watch time, or nothing when Instagram does not offer them for this reel. */
+  private reelInsights(postId: string): Promise<PostInsights> {
+    return this.insightsOr(postId, REEL_METRICS, parseReelInsights, async () => ({}));
+  }
+
+  /** Insights for `metric`, or what `otherwise` gives when Instagram rejects the request. Other failures propagate. */
+  private async insightsOr(
+    postId: string,
+    metric: string,
+    read: (raw: unknown) => PostInsights,
+    otherwise: () => Promise<PostInsights>,
+  ): Promise<PostInsights> {
     try {
-      return this.parse(parsePostInsights, await this.get(`${postId}/insights`, { metric: FULL_METRICS }));
+      return this.parse(read, await this.get(`${postId}/insights`, { metric }));
     } catch (e) {
       if (!(e instanceof InstagramError)) throw e;
-      return this.parse(parsePostInsights, await this.get(`${postId}/insights`, { metric: SAFE_METRICS }));
+      return otherwise();
     }
   }
 

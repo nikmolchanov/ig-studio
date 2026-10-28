@@ -1,4 +1,4 @@
-import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
+import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest, Surface } from "../domain/types.ts";
 
 export type AccountMetric = "follower_count" | "reach";
 
@@ -7,7 +7,8 @@ export interface InstagramSource {
   readonly live: boolean;
   profile(): Promise<Profile>;
   posts(limit: number): Promise<Post[]>;
-  postInsights(postId: string): Promise<PostInsights>;
+  /** Reels also get skip rate and watch time when Instagram has them. */
+  postInsights(postId: string, surface?: Surface): Promise<PostInsights>;
   accountDaily(metric: AccountMetric, days: number, now?: Date): Promise<DailyValue[]>;
   comments(postId: string): Promise<Comment[]>;
   reply(commentId: string, text: string): Promise<string>;

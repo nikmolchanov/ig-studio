@@ -22,7 +22,8 @@ export interface RankedPost {
   engagement: number | null;
 }
 
-function performance(post: Post, insights: PostInsights): number {
+/** What a post is judged by: views, else reach, else likes. */
+export function performance(post: Post, insights: PostInsights): number {
   return insights.views ?? insights.reach ?? post.likes;
 }
 

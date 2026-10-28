@@ -95,6 +95,22 @@ export function parsePostInsights(raw: unknown): PostInsights {
   return insights;
 }
 
+/** Reel-only metrics, normalized: skip rate from percent to 0..1, watch time in milliseconds. */
+const REEL_KEYS: Record<string, [keyof PostInsights, number]> = {
+  reels_skip_rate: ["skipRate", 0.01],
+  ig_reels_avg_watch_time: ["avgWatchMs", 1],
+};
+
+export function parseReelInsights(raw: unknown): PostInsights {
+  const insights: PostInsights = {};
+  for (const m of insightsSchema.parse(raw).data) {
+    const value = m.total_value?.value ?? m.values[0]?.value;
+    const entry = REEL_KEYS[m.name];
+    if (entry && value !== undefined) insights[entry[0]] = value * entry[1];
+  }
+  return insights;
+}
+
 export function parseDaily(raw: unknown): DailyValue[] {
   const [metric] = insightsSchema.parse(raw).data;
   return (metric?.values ?? [])

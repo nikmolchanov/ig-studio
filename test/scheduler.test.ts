@@ -118,4 +118,20 @@ describe("Store", () => {
       { date: "2026-10-27", value: 110 },
     ]);
   });
+
+  it("keeps view snapshots per post in time order, one per moment", () => {
+    const store = new Store(":memory:");
+    const at = (iso: string) => new Date(iso);
+    store.recordViews("p", at("2026-10-27T12:00:00Z"), 200);
+    store.recordViews("p", at("2026-10-27T10:00:00Z"), 50);
+    store.recordViews("p", at("2026-10-27T12:00:00Z"), 210);
+    store.recordViews("q", at("2026-10-27T11:00:00Z"), 7);
+    store.recordViews("other", at("2026-10-27T11:00:00Z"), 1);
+    expect(store.viewSnapshots(["p", "q"])).toEqual([
+      { postId: "p", at: at("2026-10-27T10:00:00Z"), views: 50 },
+      { postId: "p", at: at("2026-10-27T12:00:00Z"), views: 210 },
+      { postId: "q", at: at("2026-10-27T11:00:00Z"), views: 7 },
+    ]);
+    expect(store.viewSnapshots([])).toEqual([]);
+  });
 });

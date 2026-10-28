@@ -7,6 +7,7 @@ import { z, ZodError } from "zod";
 import { describeAccount, describeComments } from "../ai/prompt.ts";
 import type { StreamEvent } from "../ai/stream.ts";
 import { bestTimes, rankPosts } from "../domain/metrics.ts";
+import { analyze, nicheBrief } from "../domain/virality.ts";
 import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
 import { InstagramError } from "../instagram/graph.ts";
 import type { Context } from "./context.ts";
@@ -14,6 +15,7 @@ import { loadSkills } from "./skills.ts";
 
 const POSTS_FOR_STATS = 30;
 const DAYS = 30;
+const POSTS_FOR_VIRALITY = 50;
 
 const settingsSchema = z.object({
   token: z.string().trim().nullable().optional(),
@@ -75,6 +77,16 @@ async function commentsContext(ctx: Context, postId: string): Promise<string> {
   const source = ctx.source();
   const post = (await source.posts(POSTS_FOR_STATS)).find((p) => p.id === postId);
   return describeComments(post?.caption ?? "", await source.comments(postId));
+}
+
+/** The virality report over the latest posts, and the ig-viral request seeded with the account's topics. */
+async function virality(ctx: Context) {
+  const source = ctx.source();
+  const [profile, posts] = await Promise.all([source.profile(), source.posts(POSTS_FOR_VIRALITY)]);
+  const insights = await ctx.insights(posts);
+  const snapshots = ctx.store.viewSnapshots(posts.map((p) => p.id));
+  const report = analyze({ posts, insights, snapshots, now: ctx.now() });
+  return { live: source.live, report, brief: nicheBrief(report, profile.biography) };
 }
 
 function errorStatus(err: unknown): number {
@@ -172,6 +184,10 @@ export function createApp(ctx: Context): express.Express {
     const byDate = new Map(posts.map((p, i) => [p.id, i]));
     const ranked = rankPosts(posts, await ctx.insights(posts));
     res.json(ranked.map((r, rank) => ({ ...r, rank: rank + 1 })).sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!));
+  });
+
+  app.get("/api/virality", async (_req, res) => {
+    res.json(await virality(ctx));
   });
 
   app.get("/api/posts/:id/comments", async (req, res) => {

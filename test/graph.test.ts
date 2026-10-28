@@ -95,6 +95,39 @@ describe("GraphSource reading", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("adds skip rate and watch time for a reel, asked separately and normalized", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/r/insights`]: (c) =>
+        c.url.searchParams.get("metric") === "reels_skip_rate,ig_reels_avg_watch_time"
+          ? { data: [{ name: "reels_skip_rate", values: [{ value: 85 }] }, { name: "ig_reels_avg_watch_time", values: [{ value: 3900 }] }] }
+          : { data: [{ name: "views", values: [{ value: 202 }] }] },
+    });
+    expect(await graph.postInsights("r", "REELS")).toEqual({ views: 202, skipRate: 0.85, avgWatchMs: 3900 });
+    expect(calls).toHaveLength(2);
+    expect(await graph.postInsights("r", "FEED")).toEqual({ views: 202 });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("keeps the views of a reel when Instagram rejects the reel metrics", async () => {
+    const { graph } = source({
+      [`GET ${G}/r/insights`]: (c) =>
+        c.url.searchParams.get("metric")!.startsWith("reels_skip_rate")
+          ? { error: { message: "metric in development", code: 100 } }
+          : { data: [{ name: "views", values: [{ value: 202 }] }, { name: "reels_skip_rate", values: [{ value: 50 }] }] },
+    });
+    expect(await graph.postInsights("r", "REELS")).toEqual({ views: 202 });
+  });
+
+  it("does not swallow a network failure of the reel metrics", async () => {
+    let n = 0;
+    const fetch = (async () => {
+      if (++n === 2) throw new TypeError("network down");
+      return new Response(JSON.stringify({ data: [] }));
+    }) as typeof globalThis.fetch;
+    const graph = new GraphSource({ token: "T", version: "v23.0", fetch });
+    await expect(graph.postInsights("r", "REELS")).rejects.toThrow("network down");
+  });
+
   it("reads daily account values", async () => {
     const { graph, calls } = source({
       [`GET ${G}/me/insights`]: () => ({

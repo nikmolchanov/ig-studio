@@ -17,9 +17,12 @@ const ctx = createContext({
   claudeBin: process.env.CLAUDE_BIN ?? (existsSync(localClaude) ? localClaude : "claude"),
 });
 
+const logMessage = (label: string) => (e: unknown) => console.error(`${label}:`, e instanceof Error ? e.message : e);
+
 function background(): void {
   ctx.scheduler.tick().catch((e) => console.error("scheduler:", e));
-  ctx.refreshTokenIfOld().catch((e) => console.error("token refresh:", e instanceof Error ? e.message : e));
+  ctx.refreshTokenIfOld().catch(logMessage("token refresh"));
+  ctx.recordViews().catch(logMessage("view snapshots"));
 }
 
 const port = Number(process.env.PORT ?? 4321);

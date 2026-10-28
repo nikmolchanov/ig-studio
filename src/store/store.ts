@@ -1,11 +1,17 @@
 // SQLite persistence. Rows are mapped to domain values in exactly one place each.
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { DailyValue, PublishRequest, ScheduledPost, ScheduleState } from "../domain/types.ts";
+import type { DailyValue, PublishRequest, ScheduledPost, ScheduleState, ViewSnapshot } from "../domain/types.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS follower_counts (date TEXT PRIMARY KEY, followers INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS view_snapshots (
+  post_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  views INTEGER NOT NULL CHECK (views >= 0),
+  PRIMARY KEY (post_id, at)
+);
 CREATE TABLE IF NOT EXISTS scheduled_posts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   request TEXT NOT NULL,
@@ -28,6 +34,9 @@ CREATE TABLE IF NOT EXISTS ai_runs (
   updated_at INTEGER NOT NULL
 );
 `;
+
+const UPSERT_VIEWS =
+  "INSERT INTO view_snapshots (post_id, at, views) VALUES (?, ?, ?) ON CONFLICT(post_id, at) DO UPDATE SET views = excluded.views";
 
 const requestSchema: z.ZodType<PublishRequest> = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("image"), imageUrl: z.string(), caption: z.string() }),
@@ -131,6 +140,19 @@ export class Store {
   followerHistory(): DailyValue[] {
     const rows = this.db.prepare("SELECT date, followers FROM follower_counts ORDER BY date").all() as { date: string; followers: number }[];
     return rows.map((r) => ({ date: r.date, value: r.followers }));
+  }
+
+  /** Recording the same post at the same moment twice keeps one row. */
+  recordViews(postId: string, at: Date, views: number): void {
+    this.db.prepare(UPSERT_VIEWS).run(postId, at.getTime(), views);
+  }
+
+  viewSnapshots(postIds: string[]): ViewSnapshot[] {
+    if (postIds.length === 0) return [];
+    const rows = this.db
+      .prepare(`SELECT post_id, at, views FROM view_snapshots WHERE post_id IN (${postIds.map(() => "?").join(",")}) ORDER BY post_id, at`)
+      .all(...postIds) as { post_id: string; at: number; views: number }[];
+    return rows.map((r) => ({ postId: r.post_id, at: new Date(r.at), views: r.views }));
   }
 
   insertScheduled(request: PublishRequest, dueAt: Date): number {

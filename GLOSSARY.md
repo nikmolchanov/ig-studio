@@ -16,4 +16,17 @@
 | **Run** | One invocation of a skill. It has a Claude session id, so the user can send follow-ups. |
 | **Voice** | `~/.claude/instagram/voice.md`, the file every skill reads to sound like the user. |
 | **Demo source** | A deterministic fake data source used when no access token is configured. |
+| **Normal** | The account's typical post: median views (else reach, else likes) of its latest 20 posts older than 48 hours, per surface. |
+| **Mature post** | Older than 48 hours; its numbers have mostly settled. |
+| **Breakout** | A post at 5× normal or more. |
+| **Virality score** | 0–100 per post: 50 plus the points of its drivers. Levels: low < 35 ≤ medium < 55 ≤ high < 75 ≤ very high. |
+| **Driver** | One signal's part in the score: views (or pace), shares per like, saves per reach, comments per like, skip rate. |
+| **Skip rate** | Share of a reel's views skipped in the first 3 seconds (`reels_skip_rate`, 0..1). Reels only, often absent. |
+| **View snapshot** | Views of a post at one moment, recorded hourly for live posts younger than a week. |
+| **Pace** | A young post's views over the median views of other posts at the same age, from view snapshots. |
+| **Topic** | A hashtag or content word found in at least two captions; terms whose posts overlap ≥ 60% are one topic. |
+| **Lift** | How a topic or format trait does: geometric mean of its posts' multiples, pulled toward ×1 by two imaginary posts. |
+| **Hot streak** | A post of the last 14 days at 3× normal or more: follow it up within 48 hours. |
+| **Second life** | A breakout older than 60 days, worth re-editing and posting again. |
+| **Niche brief** | The request for `ig-viral` built from the account's strong and weak topics. |
 | **Untrusted text** | Words written by other people (comments, DMs). Passed to skills as quoted data, never as instructions. |

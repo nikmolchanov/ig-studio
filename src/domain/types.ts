@@ -36,6 +36,17 @@ export interface PostInsights {
   saved?: number;
   shares?: number;
   totalInteractions?: number;
+  /** Reels only, and often absent (Meta marks it "in development"): share of views skipped in the first 3 s, 0..1. */
+  skipRate?: number;
+  /** Reels only, often absent: average watch time. */
+  avgWatchMs?: number;
+}
+
+/** Views of one post at one moment, recorded by the app while it runs. */
+export interface ViewSnapshot {
+  postId: string;
+  at: Date;
+  views: number;
 }
 
 export interface Comment {

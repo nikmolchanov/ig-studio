@@ -289,6 +289,35 @@ describe("parseSkillMeta", () => {
   });
 });
 
+describe("virality", () => {
+  it("scores the demo account's posts, finds its topics and writes a niche request", async () => {
+    const { app } = setup();
+    const { body } = await request(app).get("/api/virality").expect(200);
+    expect(body.live).toBe(false);
+    expect(body.report.posts).toHaveLength(36);
+    expect(body.report.posts[0].score).toBeGreaterThanOrEqual(body.report.posts.at(-1).score);
+    expect(body.report.normals.REELS).toBeGreaterThan(0);
+    expect(body.report.topics.some((t: { label: string }) => t.label.split(" · ").includes("монтаж"))).toBe(true);
+    expect(body.brief).toContain("Найди, что вирусится в моей нише");
+    expect(body.brief).toContain("Учу снимать рилсы на телефон");
+  });
+
+  it("uses recorded view snapshots for the pace of a young post", async () => {
+    const { app, ctx } = setup();
+    const posts = await ctx.source().posts(36);
+    const young = posts[0]!; // a day old
+    for (const p of posts.slice(1, 4)) {
+      ctx.store.recordViews(p.id, new Date(p.postedAt.getTime() + 24 * 3_600_000), 100);
+      ctx.store.recordViews(p.id, new Date(p.postedAt.getTime() + 72 * 3_600_000), 300);
+    }
+    ctx.store.recordViews(young.id, now, 50);
+    const { body } = await request(app).get("/api/virality").expect(200);
+    const row = body.report.posts.find((p: { post: { id: string } }) => p.post.id === young.id);
+    expect(row.mature).toBe(false);
+    expect(row.pace).toBeGreaterThan(0);
+  });
+});
+
 describe("context", () => {
   it("creates nested data folders", () => {
     const dir = join(mkdtempSync(join(tmpdir(), "ig-studio-")), "a", "b");
@@ -297,11 +326,39 @@ describe("context", () => {
     expect(ctx.source().live).toBe(false);
   });
 
+  it("records hourly views of a live account's posts younger than a week, never of the demo", async () => {
+    let clock = new Date("2026-10-27T12:00:00Z");
+    const media = [
+      { id: "fresh", media_type: "VIDEO", media_product_type: "REELS", permalink: "p", timestamp: "2026-10-26T12:00:00+0000" },
+      { id: "nostats", media_type: "IMAGE", permalink: "p", timestamp: "2026-10-26T12:00:00+0000" },
+      { id: "old", media_type: "VIDEO", media_product_type: "REELS", permalink: "p", timestamp: "2026-10-01T12:00:00+0000" },
+    ];
+    const fetch = (async (url: string | URL) => {
+      const u = new URL(String(url));
+      if (u.pathname.endsWith("/me/media")) return new Response(JSON.stringify({ data: media }));
+      const views = u.pathname.includes("/fresh/") && u.searchParams.get("metric")!.includes("views") ? [{ name: "views", values: [{ value: 500 }] }] : [];
+      return new Response(JSON.stringify({ data: views }));
+    }) as typeof globalThis.fetch;
+    const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+    const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: "", voicePath: "", claudeBin: "claude", fetch, now: () => clock });
+    expect(await ctx.recordViews()).toBe(0); // demo
+    ctx.storeToken("T");
+    expect(await ctx.recordViews()).toBe(1);
+    clock = new Date(clock.getTime() + 59 * 60_000);
+    expect(await ctx.recordViews()).toBe(0); // within the hour
+    clock = new Date(clock.getTime() + 60_000);
+    expect(await ctx.recordViews()).toBe(1);
+    expect(ctx.store.viewSnapshots(["fresh", "nostats", "old"]).map((s) => [s.postId, s.views])).toEqual([
+      ["fresh", 500],
+      ["fresh", 500],
+    ]);
+  });
+
   it("caches post insights for ten minutes", async () => {
     let clock = new Date("2026-10-27T12:00:00Z");
     let calls = 0;
     const fetch = (async (url: string | URL) => {
-      if (String(url).includes("/insights")) calls++;
+      if (String(url).includes("/insights") && String(url).includes("reach")) calls++; // the base request, not the reel one
       return new Response(JSON.stringify({ data: [{ name: "reach", values: [{ value: calls }] }] }));
     }) as typeof globalThis.fetch;
     const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));

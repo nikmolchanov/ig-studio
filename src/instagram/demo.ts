@@ -35,6 +35,8 @@ export class DemoSource implements InstagramSource {
   constructor(now = new Date()) {
     this.now = now;
     const rand = seeded(42);
+    // A separate stream, so adding reel metrics left every other demo number as it was.
+    const watch = seeded(99);
     this.allPosts = Array.from({ length: POST_COUNT }, (_, i) => {
       const id = `demo-${i + 1}`;
       const reel = i % 3 !== 2;
@@ -47,6 +49,7 @@ export class DemoSource implements InstagramSource {
         views: reel ? Math.round(reach * (1.2 + rand())) : undefined,
         saved: Math.round(reach * 0.02 * rand()),
         shares: Math.round(reach * 0.01 * rand()),
+        ...(reel ? { skipRate: Math.round((0.35 + watch() * 0.45) * 100) / 100, avgWatchMs: Math.round(3000 + watch() * 9000) } : {}),
       });
       return {
         id,

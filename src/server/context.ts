@@ -24,6 +24,10 @@ export const DEFAULTS = { apiVersion: "v23.0", language: "Russian" } as const;
 const INSIGHTS_TTL_MS = 10 * 60_000;
 /** Long-lived tokens last 60 days; refreshing weekly keeps them alive while the app runs. */
 const REFRESH_AFTER_MS = 7 * 86_400_000;
+const VIEWS_EVERY_MS = 3_600_000;
+const VIEWS_POSTS = 25;
+/** Posts older than this have mostly settled; their views are not worth recording. */
+const VIEWS_MAX_AGE_MS = 7 * 86_400_000;
 
 type SettingKey = "apiVersion" | "language" | "publicBaseUrl" | "claudeBin";
 
@@ -40,6 +44,8 @@ export interface Context {
   setting(key: SettingKey): string;
   storeToken(token: string | null): void;
   refreshTokenIfOld(): Promise<boolean>;
+  /** At most hourly, and only for a live account: records the views of posts younger than a week. Returns how many. */
+  recordViews(): Promise<number>;
 }
 
 function settingReader(store: Store, config: Config): (key: SettingKey) => string {
@@ -66,7 +72,7 @@ function insightsCache(source: () => InstagramSource, now: () => Date) {
   async function one(post: Post, fresh: number): Promise<[string, PostInsights]> {
     const hit = cache.get(post.id);
     if (hit && hit.at > fresh) return [post.id, hit.value];
-    const value = await source().postInsights(post.id).catch((): PostInsights => ({}));
+    const value = await source().postInsights(post.id, post.surface).catch((): PostInsights => ({}));
     cache.set(post.id, { at: now().getTime(), value });
     return [post.id, value];
   }
@@ -76,6 +82,22 @@ function insightsCache(source: () => InstagramSource, now: () => Date) {
       return Object.fromEntries(await Promise.all(posts.map((p) => one(p, fresh))));
     },
     clear: () => cache.clear(),
+  };
+}
+
+/** Hourly view snapshots of fresh posts, so a young post's pace can be compared with older posts at the same age. */
+function viewRecorder(store: Store, source: () => InstagramSource, load: (posts: Post[]) => Promise<Record<string, PostInsights>>, now: () => Date) {
+  let last = -Infinity;
+  return async (): Promise<number> => {
+    const at = now();
+    const current = source();
+    if (!current.live || at.getTime() - last < VIEWS_EVERY_MS) return 0;
+    last = at.getTime();
+    const fresh = (await current.posts(VIEWS_POSTS)).filter((p) => at.getTime() - p.postedAt.getTime() < VIEWS_MAX_AGE_MS);
+    const insights = await load(fresh);
+    const recorded = fresh.filter((p) => insights[p.id]?.views !== undefined);
+    for (const p of recorded) store.recordViews(p.id, at, insights[p.id]!.views!);
+    return recorded.length;
   };
 }
 
@@ -114,6 +136,7 @@ export function createContext(config: Config): Context {
         spawn: config.spawn,
       }),
     insights: cache.load,
+    recordViews: viewRecorder(store, source, cache.load, now),
     setting,
     storeToken,
     async refreshTokenIfOld() {
