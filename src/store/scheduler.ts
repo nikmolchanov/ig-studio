@@ -35,6 +35,10 @@ export class Scheduler {
     return this.store.deleteScheduled(id);
   }
 
+  reschedule(id: number, dueAt: Date): boolean {
+    return this.store.reschedule(id, dueAt);
+  }
+
   retry(id: number, dueAt: Date): boolean {
     return this.store.requeueFailed(id, dueAt);
   }

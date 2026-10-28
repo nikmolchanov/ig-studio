@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 import express, { type ErrorRequestHandler, type Response } from "express";
 import multer from "multer";
 import { z, ZodError } from "zod";
@@ -13,6 +13,8 @@ import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
 import { InstagramError } from "../instagram/graph.ts";
 import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth.ts";
 import type { Context } from "./context.ts";
+import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
+import { registerTrialRoutes } from "./trials.ts";
 import { loadSkills } from "./skills.ts";
 
 const POSTS_FOR_STATS = 30;
@@ -33,7 +35,13 @@ const settingsSchema = z.object({
 const publishSchema = z.object({
   request: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("image"), imageUrl: z.url(), caption: z.string().max(2200) }),
-    z.object({ kind: z.literal("reel"), videoFile: z.string().min(1), caption: z.string().max(2200), shareToFeed: z.boolean() }),
+    z.object({
+      kind: z.literal("reel"),
+      videoFile: z.string().min(1),
+      caption: z.string().max(2200),
+      shareToFeed: z.boolean(),
+      trial: z.enum(["MANUAL", "SS_PERFORMANCE"]).nullable().default(null),
+    }),
     z.object({
       kind: z.literal("carousel"),
       caption: z.string().max(2200),
@@ -53,17 +61,6 @@ const runSchema = z.object({
 
 const lintSchema = z.object({ opening: z.string().default(""), caption: z.string().default("") });
 
-class BadRequest extends Error {}
-
-/** Runs a parse of user input, turning its error into a 400. */
-function asBadRequest<T>(parse: () => T): T {
-  try {
-    return parse();
-  } catch (e) {
-    throw new BadRequest(e instanceof Error ? e.message : String(e));
-  }
-}
-
 function openStream(res: Response): (event: string, data: unknown) => void {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   return (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -75,13 +72,6 @@ function uploader(dir: string): multer.Multer {
     storage: multer.diskStorage({ destination: dir, filename: (_req, file, cb) => cb(null, safeName(file.originalname)) }),
     limits: { fileSize: 1024 ** 3 },
   });
-}
-
-/** The local path of an uploaded file, or a BadRequest when the name points elsewhere. */
-function uploadedFile(ctx: Context, name: string): string {
-  const path = resolve(ctx.uploadsDir, name);
-  if (!path.startsWith(resolve(ctx.uploadsDir) + sep) || !existsSync(path)) throw new BadRequest(`Unknown upload: ${name}`);
-  return path;
 }
 
 async function accountContext(ctx: Context): Promise<string> {
@@ -273,6 +263,8 @@ export function createApp(ctx: Context): express.Express {
     if (dueAt <= ctx.now()) await ctx.scheduler.tick(ctx.now());
     res.json(ctx.scheduler.get(id));
   });
+
+  registerTrialRoutes(app, ctx);
 
   app.get("/api/schedule", (_req, res) => {
     res.json(ctx.scheduler.list());

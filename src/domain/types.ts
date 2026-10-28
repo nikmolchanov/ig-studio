@@ -75,8 +75,15 @@ export interface DailyValue {
 /** What the user asks to publish. Each kind carries exactly the media it needs. */
 export type PublishRequest =
   | { kind: "image"; imageUrl: string; caption: string }
-  | { kind: "reel"; videoFile: string; caption: string; shareToFeed: boolean }
+  | { kind: "reel"; videoFile: string; caption: string; shareToFeed: boolean; trial: TrialGraduation | null }
   | { kind: "carousel"; items: CarouselItem[]; caption: string };
+
+/**
+ * A trial reel is shown only to non-followers. MANUAL: you decide in the Instagram app whether
+ * followers see it; SS_PERFORMANCE: Instagram shows it to followers if it does well.
+ * For a trial reel shareToFeed is not sent.
+ */
+export type TrialGraduation = "MANUAL" | "SS_PERFORMANCE";
 
 export type CarouselItem = { kind: "image"; url: string } | { kind: "video"; url: string };
 

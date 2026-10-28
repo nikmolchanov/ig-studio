@@ -220,7 +220,7 @@ describe("GraphSource writing", () => {
       [`GET ${G}/cont2`]: () => ({ status_code: "FINISHED" }),
       [`POST ${G}/me/media_publish`]: () => ({ id: "media2" }),
     });
-    const id = await graph.publish({ kind: "reel", videoFile: "/tmp/v.mp4", caption: "c", shareToFeed: true }, null, () => {});
+    const id = await graph.publish({ kind: "reel", videoFile: "/tmp/v.mp4", caption: "c", shareToFeed: true, trial: null }, null, () => {});
     expect(id).toBe("media2");
     const create = new URLSearchParams(calls[0]!.body!);
     expect(create.get("media_type")).toBe("REELS");
@@ -325,7 +325,7 @@ describe("GraphSource edges", () => {
       [`GET ${G}/c9`]: () => ({ status_code: "FINISHED" }),
       [`POST ${G}/me/media_publish`]: () => ({ id: "m9" }),
     });
-    expect(await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: false }, null, () => {})).toBe("m9");
+    expect(await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: false, trial: null }, null, () => {})).toBe("m9");
     expect(calls[1]!.url.href).toBe("https://rupload.facebook.com/ig-api-upload/v23.0/c9");
   });
 
@@ -393,5 +393,33 @@ describe("parseReelInsights", () => {
         ],
       }),
     ).toEqual({ skipRate: 0, avgWatchMs: 4000 });
+  });
+});
+
+describe("trial reels", () => {
+  it("sends trial_params instead of share_to_feed for a trial reel", async () => {
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: "t1", uri: "https://rupload.facebook.com/ig-api-upload/v23.0/t1" }),
+      [`POST rupload.facebook.com/ig-api-upload/v23.0/t1`]: () => ({ success: true }),
+      [`GET ${G}/t1`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "mt1" }),
+    });
+    const id = await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "c", shareToFeed: true, trial: "SS_PERFORMANCE" }, null, () => {});
+    expect(id).toBe("mt1");
+    const create = new URLSearchParams(calls[0]!.body!);
+    expect(JSON.parse(create.get("trial_params")!)).toEqual({ graduation_strategy: "SS_PERFORMANCE" });
+    expect(create.get("share_to_feed")).toBeNull();
+    expect(create.get("media_type")).toBe("REELS");
+  });
+
+  it("sends no trial_params for an ordinary reel", async () => {
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: "r1" }),
+      [`POST rupload.facebook.com/ig-api-upload/v23.0/r1`]: () => ({ success: true }),
+      [`GET ${G}/r1`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "mr1" }),
+    });
+    await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "c", shareToFeed: false, trial: null }, null, () => {});
+    expect(new URLSearchParams(calls[0]!.body!).get("trial_params")).toBeNull();
   });
 });

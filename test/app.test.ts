@@ -452,3 +452,92 @@ describe("login through a normal Instagram tab", () => {
     expect(bad.body.error).toMatch(/No code/);
   });
 });
+
+describe("trial reel queue", () => {
+  async function upload(app: ReturnType<typeof createApp>, name: string): Promise<string> {
+    return (await request(app).post("/api/uploads").attach("file", Buffer.from("v"), name).expect(200)).body.name;
+  }
+
+  it("starts with 16:00 and 17:00 UTC slots and an empty queue", async () => {
+    const { app } = setup();
+    expect((await request(app).get("/api/trials").expect(200)).body).toEqual({
+      slots: { times: ["16:00", "17:00"], timeZone: "UTC" },
+      queue: [],
+      history: [],
+    });
+  });
+
+  it("saves slots and rejects a time that does not exist", async () => {
+    const { app } = setup();
+    expect((await request(app).put("/api/trials/slots").send({ times: ["18:00", "09:30"], timeZone: "local" }).expect(200)).body).toEqual({ ok: true });
+    expect((await request(app).get("/api/trials")).body.slots).toEqual({ times: ["09:30", "18:00"], timeZone: "local" }); // saved sorted
+    await request(app).put("/api/trials/slots").send({ times: ["25:00"], timeZone: "UTC" }).expect(400);
+    await request(app).put("/api/trials/slots").send({ times: ["16:00", "16:00"], timeZone: "UTC" }).expect(400);
+  });
+
+  it("queues a batch into the next free slots, after anything already queued", async () => {
+    const { app } = setup(); // now = 2026-10-27T12:00Z
+    const a = await upload(app, "a.mp4");
+    const b = await upload(app, "b.mp4");
+    const c = await upload(app, "c.mp4");
+    await request(app).post("/api/trials").send({ graduation: "MANUAL", items: [{ videoFile: a, caption: "A" }, { videoFile: b, caption: "B" }] }).expect(200);
+    const added = await request(app).post("/api/trials").send({ graduation: "SS_PERFORMANCE", items: [{ videoFile: c, caption: "C" }] }).expect(200);
+    expect(added.body).toMatchObject({ ok: true, ids: [expect.any(Number)] });
+    const { queue } = (await request(app).get("/api/trials")).body;
+    expect(queue.map((q: { request: { caption: string; trial: string }; dueAt: string }) => [q.request.caption, q.request.trial, q.dueAt])).toEqual([
+      ["A", "MANUAL", "2026-10-27T16:00:00.000Z"],
+      ["B", "MANUAL", "2026-10-27T17:00:00.000Z"],
+      ["C", "SS_PERFORMANCE", "2026-10-28T16:00:00.000Z"],
+    ]);
+  });
+
+  it("rejects an empty batch, an unknown file and a wrong graduation", async () => {
+    const { app } = setup();
+    await request(app).post("/api/trials").send({ graduation: "MANUAL", items: [] }).expect(400);
+    await request(app).post("/api/trials").send({ graduation: "MANUAL", items: [{ videoFile: "nope.mp4", caption: "" }] }).expect(400);
+    const a = await upload(app, "a.mp4");
+    await request(app).post("/api/trials").send({ graduation: "SOMETIMES", items: [{ videoFile: a, caption: "" }] }).expect(400);
+  });
+
+  it("moves a reel up the queue, and closes the gap a cancelled one leaves", async () => {
+    const { app } = setup();
+    const files = [await upload(app, "a.mp4"), await upload(app, "b.mp4"), await upload(app, "c.mp4")];
+    await request(app).post("/api/trials").send({ graduation: "MANUAL", items: files.map((f, i) => ({ videoFile: f, caption: "ABC"[i] })) }).expect(200);
+    const queue = () => request(app).get("/api/trials").then((r) => r.body.queue as { id: number; dueAt: string; request: { caption: string } }[]);
+    const [, b] = await queue();
+    expect((await request(app).post(`/api/trials/${b!.id}/move`).send({ direction: "up" }).expect(200)).body).toEqual({ ok: true });
+    expect((await queue()).map((q) => q.request.caption)).toEqual(["B", "A", "C"]);
+    await request(app).delete(`/api/schedule/${b!.id}`).expect(200);
+    expect((await request(app).post("/api/trials/repack").expect(200)).body).toEqual({ ok: true });
+    expect((await queue()).map((q) => [q.request.caption, q.dueAt])).toEqual([
+      ["A", "2026-10-27T16:00:00.000Z"],
+      ["C", "2026-10-27T17:00:00.000Z"],
+    ]);
+    await request(app).post("/api/trials/999/move").send({ direction: "up" }).expect(400);
+  });
+
+  it("publishes a due trial reel and lists it in the history", async () => {
+    const { app, ctx } = setup();
+    const a = await upload(app, "a.mp4");
+    await request(app).post("/api/trials").send({ graduation: "MANUAL", items: [{ videoFile: a, caption: "A" }] }).expect(200);
+    await ctx.scheduler.tick(new Date("2026-10-27T16:00:00Z"));
+    const body = (await request(app).get("/api/trials")).body;
+    expect(body.queue).toEqual([]);
+    expect(body.history.map((h: { request: { caption: string }; state: { status: string } }) => [h.request.caption, h.state.status])).toEqual([["A", "published"]]);
+  });
+
+  it("keeps ordinary posts out of the trial queue and history", async () => {
+    const { app } = setup();
+    await request(app).post("/api/publish").send({ request: { kind: "image", imageUrl: "https://x/y.jpg", caption: "" }, dueAt: "2026-11-01T10:00:00Z" }).expect(200);
+    await request(app).post("/api/publish").send({ request: { kind: "image", imageUrl: "https://x/y.jpg", caption: "" } }).expect(200);
+    expect((await request(app).get("/api/trials")).body).toMatchObject({ queue: [], history: [] });
+  });
+
+  it("lists the newest published trial reel first", async () => {
+    const { app, ctx } = setup();
+    const files = [await upload(app, "a.mp4"), await upload(app, "b.mp4")];
+    await request(app).post("/api/trials").send({ graduation: "MANUAL", items: files.map((f, i) => ({ videoFile: f, caption: "AB"[i] })) }).expect(200);
+    await ctx.scheduler.tick(new Date("2026-10-27T18:00:00Z"));
+    expect((await request(app).get("/api/trials")).body.history.map((h: { request: { caption: string } }) => h.request.caption)).toEqual(["B", "A"]);
+  });
+});

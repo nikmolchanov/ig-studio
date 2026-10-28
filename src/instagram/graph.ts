@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ZodError } from "zod";
-import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest, Surface } from "../domain/types.ts";
+import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest, Surface, TrialGraduation } from "../domain/types.ts";
 import {
   containerStatusSchema,
   errorSchema,
@@ -32,6 +32,12 @@ const REEL_METRICS = "reels_skip_rate,ig_reels_avg_watch_time";
 const POLL_ATTEMPTS = 60;
 const POLL_INTERVAL_MS = 5000;
 const DAY_MS = 86_400_000;
+
+/** Who a reel goes to: followers (and the feed, if asked) or, for a trial reel, non-followers only. */
+function reelAudience(shareToFeed: boolean, trial: TrialGraduation | null): Params {
+  if (trial) return { trial_params: JSON.stringify({ graduation_strategy: trial }) };
+  return { share_to_feed: String(shareToFeed) };
+}
 
 export class InstagramError extends Error {
   readonly code: number | undefined;
@@ -147,7 +153,7 @@ export class GraphSource implements InstagramSource {
       case "image":
         return this.container({ image_url: request.imageUrl, caption: request.caption });
       case "reel":
-        return this.uploadReel(request.videoFile, request.caption, request.shareToFeed);
+        return this.uploadReel(request.videoFile, request.caption, reelAudience(request.shareToFeed, request.trial));
       case "carousel": {
         const children: string[] = [];
         for (const item of request.items) {
@@ -165,8 +171,8 @@ export class GraphSource implements InstagramSource {
     return this.parse(idSchema.parse, await this.post("me/media", params)).id;
   }
 
-  private async uploadReel(file: string, caption: string, shareToFeed: boolean): Promise<string> {
-    const params = { media_type: "REELS", upload_type: "resumable", caption, share_to_feed: String(shareToFeed) };
+  private async uploadReel(file: string, caption: string, audience: Params): Promise<string> {
+    const params = { media_type: "REELS", upload_type: "resumable", caption, ...audience };
     const created = this.parse(uploadContainerSchema.parse, await this.post("me/media", params));
     const bytes = new Uint8Array(await this.opts.readFile(file));
     const uri = created.uri ?? `https://rupload.facebook.com/ig-api-upload/${this.opts.version}/${created.id}`;

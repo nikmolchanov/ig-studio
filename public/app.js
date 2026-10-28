@@ -513,7 +513,7 @@ async function schedulePage() {
       h("h1", {}, "Расписание"),
       h("p", { class: "muted" }, "Запланированные посты публикуются, только пока приложение запущено. Проверка — раз в 30 секунд."),
       h("div", { class: "panel" }, posts.length ? h("table", {}, h("tr", {}, ["Когда", "Формат", "Подпись", "Статус", ""].map((t) => h("th", {}, t))),
-        posts.map((p) => h("tr", {}, h("td", {}, date(p.dueAt)), h("td", {}, p.request.kind), h("td", {}, firstLine(p.request.caption, 50)), h("td", {}, scheduleStatus(p)),
+        posts.map((p) => h("tr", {}, h("td", {}, date(p.dueAt)), h("td", {}, kindLabel(p.request)), h("td", {}, firstLine(p.request.caption, 50)), h("td", {}, scheduleStatus(p)),
           h("td", {}, p.state.status === "scheduled" ? action("Отменить", () => api(`/api/schedule/${p.id}`, { method: "DELETE" })) : null,
             p.state.status === "failed" ? action("Повторить", () => api(`/api/schedule/${p.id}/retry`, { method: "POST" })) : null)))) : h("p", { class: "muted" }, "Пока ничего не запланировано.")),
     );
@@ -788,7 +788,152 @@ async function playbookPage() {
   );
 }
 
-const PAGES = { overview: overviewPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, studio: studioPage, voice: voicePage, settings: settingsPage };
+const KINDS = { image: "фото", reel: "рилс", carousel: "карусель" };
+const GRADUATION = { MANUAL: "выпуск вручную", SS_PERFORMANCE: "авто, если зайдёт" };
+
+function kindLabel(request) {
+  return request.kind === "reel" && request.trial ? "пробный рилс" : KINDS[request.kind] ?? request.kind;
+}
+
+const fileName = (path) => path.split("/").pop().replace(/^[0-9a-f]{8}-/, "");
+const baseName = (name) => name.replace(/\.[^.]+$/, "");
+
+/** Daily slot times and their zone, saved for the whole queue. */
+function slotsPanel(slots) {
+  const times = h("input", { value: slots.times.join(", "), placeholder: "16:00, 17:00" });
+  const zone = h("select", {}, h("option", { value: "UTC" }, "UTC"), h("option", { value: "local" }, "местное время"));
+  zone.value = slots.timeZone;
+  const status = h("span", { class: "small" });
+  const save = async (e) => {
+    const done = busy(e.target, "Сохраняю…");
+    try {
+      const list = times.value.split(/[,\s]+/).map((t) => t.trim()).filter(Boolean).map((t) => (t.length === 4 ? `0${t}` : t));
+      await api("/api/trials/slots", { method: "PUT", body: { times: list, timeZone: zone.value } });
+      status.replaceChildren(h("span", { class: "ok" }, `✓ Сохранено в ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`));
+    } catch (err) {
+      status.replaceChildren(h("span", { class: "error" }, err.message));
+    } finally {
+      done();
+    }
+  };
+  return h("div", { class: "panel stack" },
+    h("h2", { style: "margin-top:0" }, "Слоты публикации"),
+    h("p", { class: "muted small" }, "Каждый день в эти часы выходит по одному рилсу из очереди. Новые рилсы встают в ближайшие свободные слоты после уже запланированных."),
+    h("div", { class: "row" }, h("div", { style: "flex:2;min-width:180px" }, times), h("div", { style: "flex:1;min-width:140px" }, zone), h("button", { class: "primary", onclick: save }, "Сохранить"), status));
+}
+
+/** Pick several videos (and optional .txt captions with the same names), then queue them in one go. */
+function addBatchPanel(onAdded) {
+  const videos = h("input", { type: "file", accept: "video/mp4,video/quicktime", multiple: true });
+  const captions = h("input", { type: "file", accept: ".txt,text/plain", multiple: true });
+  const graduation = h("select", {}, h("option", { value: "MANUAL" }, "Выпускать к подписчикам вручную (в приложении Instagram)"), h("option", { value: "SS_PERFORMANCE" }, "Выпустить автоматически, если хорошо зайдёт"));
+  const list = h("div", { class: "stack" });
+  const status = h("div", { class: "small" });
+  let rows = [];
+
+  async function captionTexts() {
+    const texts = new Map();
+    for (const file of captions.files) texts.set(baseName(file.name), (await file.text()).trim());
+    return texts;
+  }
+  async function render() {
+    const texts = await captionTexts();
+    rows = [...videos.files].map((file) => ({ file, caption: h("textarea", { rows: 3, maxlength: 2200, placeholder: "Подпись" }) }));
+    rows.forEach((r) => (r.caption.value = texts.get(baseName(r.file.name)) ?? ""));
+    list.replaceChildren(...rows.map((r, i) => h("div", { class: "trial-row" }, h("strong", { class: "small" }, `${i + 1}. ${r.file.name}`), r.caption)));
+  }
+  videos.addEventListener("change", render);
+  captions.addEventListener("change", render);
+
+  const add = async (e) => {
+    if (!rows.length) return status.replaceChildren(h("span", { class: "error" }, "Выберите видео"));
+    if (!confirm(`Поставить ${rows.length} пробных рилсов в очередь? Они опубликуются в ваш Instagram в ближайшие слоты.`)) return;
+    const done = busy(e.target, "Загружаю…");
+    try {
+      const items = [];
+      for (const [i, r] of rows.entries()) {
+        status.textContent = `Загружаю ${i + 1} из ${rows.length}: ${r.file.name}`;
+        const form = new FormData();
+        form.append("file", r.file);
+        items.push({ videoFile: (await api("/api/uploads", { method: "POST", body: form })).name, caption: r.caption.value });
+      }
+      await api("/api/trials", { method: "POST", body: { graduation: graduation.value, items } });
+      status.replaceChildren(h("span", { class: "ok" }, `✓ ${items.length} в очереди`));
+      videos.value = "";
+      captions.value = "";
+      rows = [];
+      list.replaceChildren();
+      await onAdded();
+    } catch (err) {
+      status.replaceChildren(h("span", { class: "error" }, err.message));
+    } finally {
+      done();
+    }
+  };
+  return h("div", { class: "panel stack" },
+    h("h2", { style: "margin-top:0" }, "Добавить в очередь"),
+    h("div", { class: "grid two" },
+      h("div", {}, h("label", {}, "Видео (можно несколько)"), videos),
+      h("div", {}, h("label", {}, "Подписи .txt (необязательно)"), captions, h("div", { class: "muted small" }, "Подпись подставится из файла с тем же именем, что у видео."))),
+    h("div", {}, h("label", {}, "Показ подписчикам"), graduation),
+    list,
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: add }, "Добавить в очередь"), status));
+}
+
+function queueTable(queue, refresh) {
+  if (!queue.length) return h("p", { class: "muted" }, "Очередь пуста.");
+  const act = (label, fn, cls = "") => h("button", { class: cls, onclick: async () => { await fn().catch((err) => alert(err.message)); await refresh(); } }, label);
+  return h("div", { class: "panel table-wrap" }, h("table", {},
+    h("tr", {}, ["#", "Когда", "Видео", "Подпись", "Показ", ""].map((t) => h("th", {}, t))),
+    queue.map((p, i) => h("tr", {},
+      h("td", {}, i + 1),
+      h("td", {}, date(p.dueAt)),
+      h("td", { class: "small" }, fileName(p.request.videoFile)),
+      h("td", {}, firstLine(p.request.caption, 60)),
+      h("td", {}, h("span", { class: "tag" }, GRADUATION[p.request.trial])),
+      h("td", {}, h("div", { class: "row" },
+        i > 0 ? act("↑", () => api(`/api/trials/${p.id}/move`, { method: "POST", body: { direction: "up" } })) : null,
+        i < queue.length - 1 ? act("↓", () => api(`/api/trials/${p.id}/move`, { method: "POST", body: { direction: "down" } })) : null,
+        act("Отменить", () => (confirm("Убрать рилс из очереди?") ? api(`/api/schedule/${p.id}`, { method: "DELETE" }) : Promise.resolve()))))))));
+}
+
+function historyTable(history, refresh) {
+  if (!history.length) return h("p", { class: "muted" }, "Пока ничего не опубликовано.");
+  return h("div", { class: "panel table-wrap" }, h("table", {},
+    h("tr", {}, ["Когда", "Подпись", "Показ", "Статус", ""].map((t) => h("th", {}, t))),
+    history.map((p) => h("tr", {},
+      h("td", {}, date(p.state.publishedAt ?? p.dueAt)),
+      h("td", {}, firstLine(p.request.caption, 60)),
+      h("td", {}, h("span", { class: "tag" }, GRADUATION[p.request.trial])),
+      h("td", {}, scheduleStatus(p)),
+      h("td", {}, p.state.status === "failed" ? h("button", { onclick: async () => { await api(`/api/schedule/${p.id}/retry`, { method: "POST" }).catch((e) => alert(e.message)); await refresh(); } }, "Повторить") : null)))));
+}
+
+async function trialsPage() {
+  const container = h("div", {});
+  const render = async () => {
+    const { slots, queue, history } = await api("/api/trials");
+    const repack = async () => {
+      await api("/api/trials/repack", { method: "POST" }).catch((e) => alert(e.message));
+      await render();
+    };
+    container.replaceChildren(
+      h("h1", {}, "Trial Reels"),
+      h("p", { class: "muted" }, "Пробные рилсы видят только те, кто на вас не подписан, — это проверка на незнакомцах без риска для профиля. Музыку из библиотеки Instagram через API прикрепить нельзя: звук должен быть уже в видео. Публикация идёт, пока приложение запущено."),
+      slotsPanel(slots),
+      h("div", { style: "margin-top:12px" }, addBatchPanel(render)),
+      h("div", { class: "row spread" }, h("h2", {}, `Очередь (${queue.length})`), queue.length > 1 ? h("button", { onclick: repack, title: "Сдвинуть очередь в ближайшие слоты без пропусков" }, "Уплотнить") : null),
+      queueTable(queue, render),
+      h("h2", {}, "Опубликованные"),
+      h("p", { class: "muted small" }, "Статус пробного рилса и выпуск к подписчикам Instagram через API не отдаёт — смотрите и решайте в приложении Instagram."),
+      historyTable(history, render),
+    );
+  };
+  await render();
+  return container;
+}
+
+const PAGES = { overview: overviewPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");

@@ -1,0 +1,87 @@
+// The trial-reel queue: daily slots, batch adding, reordering. Publishing itself is the scheduler's job.
+import type express from "express";
+import { z } from "zod";
+import { moveInQueue, nextFreeSlots, repack, type SlotPlan } from "../domain/slots.ts";
+import type { ScheduledPost } from "../domain/types.ts";
+import type { Context } from "./context.ts";
+import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
+
+const DEFAULT_SLOTS: SlotPlan = { times: ["16:00", "17:00"], timeZone: "UTC" };
+const HISTORY = 50;
+
+const slotsSchema = z.object({
+  times: z
+    .array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Время в формате ЧЧ:ММ"))
+    .max(24)
+    .refine((times) => new Set(times).size === times.length, "Время слотов не должно повторяться"),
+  timeZone: z.enum(["UTC", "local"]),
+});
+
+const batchSchema = z.object({
+  graduation: z.enum(["MANUAL", "SS_PERFORMANCE"]),
+  items: z.array(z.object({ videoFile: z.string().min(1), caption: z.string().max(2200) })).min(1).max(100),
+});
+
+function isTrial(p: ScheduledPost): boolean {
+  return p.request.kind === "reel" && p.request.trial !== null;
+}
+
+/** The saved slot plan; a value that no longer parses falls back to the default. */
+function slotPlan(ctx: Context): SlotPlan {
+  const saved = ctx.store.getSetting("trialSlots");
+  const parsed = saved ? slotsSchema.safeParse(JSON.parse(saved)) : null;
+  return parsed?.success ? parsed.data : DEFAULT_SLOTS;
+}
+
+function queueOf(ctx: Context): ScheduledPost[] {
+  return ctx.scheduler.list().filter((p) => isTrial(p) && p.state.status === "scheduled");
+}
+
+function historyOf(ctx: Context): ScheduledPost[] {
+  return ctx.scheduler
+    .list()
+    .filter((p) => isTrial(p) && p.state.status !== "scheduled")
+    .sort((a, b) => b.dueAt.getTime() - a.dueAt.getTime())
+    .slice(0, HISTORY);
+}
+
+export function registerTrialRoutes(app: express.Express, ctx: Context): void {
+  const queueItems = () => queueOf(ctx).map((p) => ({ id: p.id, dueAt: p.dueAt }));
+  const apply = (updates: { id: number; dueAt: Date }[]) => updates.forEach((u) => ctx.scheduler.reschedule(u.id, u.dueAt));
+
+  app.get("/api/trials", (_req, res) => {
+    res.json({ slots: slotPlan(ctx), queue: queueOf(ctx), history: historyOf(ctx) });
+  });
+
+  app.put("/api/trials/slots", (req, res) => {
+    const plan = slotsSchema.parse(req.body);
+    ctx.store.setSetting("trialSlots", JSON.stringify({ ...plan, times: [...plan.times].sort() }));
+    res.json({ ok: true });
+  });
+
+  app.post("/api/trials", (req, res) => {
+    const { graduation, items } = batchSchema.parse(req.body);
+    const files = items.map((item) => uploadedFile(ctx, item.videoFile));
+    const queued = queueItems();
+    const last = Math.max(ctx.now().getTime(), ...queued.map((q) => q.dueAt.getTime()));
+    const slots = nextFreeSlots(slotPlan(ctx), new Date(last), queued.map((q) => q.dueAt), items.length);
+    if (slots.length < items.length) throw new BadRequest("Не заданы слоты публикации");
+    const ids = items.map((item, i) =>
+      ctx.scheduler.schedule({ kind: "reel", videoFile: files[i]!, caption: item.caption, shareToFeed: false, trial: graduation }, slots[i]!),
+    );
+    res.json({ ok: true, ids });
+  });
+
+  app.post("/api/trials/repack", (_req, res) => {
+    apply(repack(queueItems(), slotPlan(ctx), ctx.now()));
+    res.json({ ok: true });
+  });
+
+  app.post("/api/trials/:id/move", (req, res) => {
+    const { direction } = asBadRequest(() => z.object({ direction: z.enum(["up", "down"]) }).parse(req.body));
+    const id = Number(req.params.id);
+    if (!queueItems().some((q) => q.id === id)) throw new BadRequest("Такого рилса нет в очереди");
+    apply(moveInQueue(queueItems(), id, direction));
+    res.json({ ok: true });
+  });
+}

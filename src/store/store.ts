@@ -40,7 +40,8 @@ const UPSERT_VIEWS =
 
 const requestSchema: z.ZodType<PublishRequest> = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("image"), imageUrl: z.string(), caption: z.string() }),
-  z.object({ kind: z.literal("reel"), videoFile: z.string(), caption: z.string(), shareToFeed: z.boolean() }),
+  // Rows written before trial reels existed have no trial field: they were ordinary reels.
+  z.object({ kind: z.literal("reel"), videoFile: z.string(), caption: z.string(), shareToFeed: z.boolean(), trial: z.enum(["MANUAL", "SS_PERFORMANCE"]).nullable().default(null) }),
   z.object({
     kind: z.literal("carousel"),
     caption: z.string(),
@@ -200,6 +201,11 @@ export class Store {
   /** Only a scheduled post can be deleted; returns whether one was. */
   deleteScheduled(id: number): boolean {
     return this.db.prepare("DELETE FROM scheduled_posts WHERE id = ? AND status = 'scheduled'").run(id).changes > 0;
+  }
+
+  /** Only a scheduled post can be moved to another time; returns whether one was. */
+  reschedule(id: number, dueAt: Date): boolean {
+    return this.db.prepare("UPDATE scheduled_posts SET due_at = ? WHERE id = ? AND status = 'scheduled'").run(dueAt.getTime(), id).changes > 0;
   }
 
   /** Only a failed post can be requeued; its old container is dropped. */
