@@ -642,9 +642,10 @@ async function settingsPage() {
     claudeBin: h("input", { value: s.claudeBin }),
   };
   const status = h("div", {});
-  const check = async () => {
+  const check = async (note = "") => {
     const st = await api("/api/status");
-    status.replaceChildren(st.error ? h("span", { class: "error" }, st.error) : h("span", { class: "ok" }, st.live ? `Подключено: @${st.username}` : "Демо-режим: токен не задан"));
+    const state = st.error ? h("span", { class: "error" }, st.error) : h("span", { class: "ok" }, st.live ? `Подключено: @${st.username}` : "Демо-режим: токен не задан");
+    status.replaceChildren(...(note ? [h("span", { class: "ok" }, note), " · "] : []), state);
     renderAccount(st);
   };
   const save = async (e) => {
@@ -654,7 +655,7 @@ async function settingsPage() {
       if (token.value.trim()) body.token = token.value.trim();
       await api("/api/settings", { method: "PUT", body });
       token.value = "";
-      await check();
+      await check(`✓ Сохранено в ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`);
     } catch (err) {
       status.replaceChildren(errorBox(err));
     } finally {
@@ -679,7 +680,7 @@ async function settingsPage() {
       field("Язык ответов AI", fields.language),
       field("Публичный адрес приложения", fields.publicBaseUrl, "Нужен только чтобы публиковать фото с диска: Instagram скачивает их по ссылке."),
       field("Путь к claude CLI", fields.claudeBin),
-      h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), h("button", { onclick: check }, "Проверить подключение"), s.hasToken ? h("button", { onclick: refresh }, "Продлить токен") : null, s.hasToken ? h("button", { onclick: forget }, "Удалить токен") : null),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), h("button", { onclick: () => check() }, "Проверить подключение"), s.hasToken ? h("button", { onclick: refresh }, "Продлить токен") : null, s.hasToken ? h("button", { onclick: forget }, "Удалить токен") : null),
       status));
 }
 
