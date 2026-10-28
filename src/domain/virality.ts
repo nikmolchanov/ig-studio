@@ -67,6 +67,22 @@ export interface Lift {
   /** Last 30 days compared with before; "new" when there is nothing before. */
   trend: Trend;
   lastPostedDaysAgo: number;
+  /** Up to three of the group's posts, highest multiple first. */
+  examples: PostRef[];
+}
+
+/** A post a finding is about, enough to name it and link to it. */
+export interface PostRef {
+  id: string;
+  permalink: string;
+  title: string;
+  multiple: number | null;
+}
+
+/** One recommendation and the posts it is about. */
+export interface Tip {
+  text: string;
+  posts: PostRef[];
 }
 
 export interface HotPost {
@@ -85,7 +101,7 @@ export interface ViralityReport {
   traits: Lift[];
   hotStreak: HotPost[];
   secondLife: PostVirality[];
-  recommendations: string[];
+  recommendations: Tip[];
 }
 
 export interface AnalyzeInput {
@@ -279,6 +295,19 @@ function trendOf(rows: PostVirality[], now: Date): Trend {
   return change >= 1.25 ? "rising" : change <= 0.8 ? "falling" : "steady";
 }
 
+const EXAMPLES = 3;
+
+function refOf(post: Post, multiple: number | null): PostRef {
+  return { id: post.id, permalink: post.permalink, title: headline(post), multiple };
+}
+
+function examplesOf(rows: PostVirality[]): PostRef[] {
+  return [...rows]
+    .sort((a, b) => b.multiple! - a.multiple!)
+    .slice(0, EXAMPLES)
+    .map((r) => refOf(r.post, r.multiple));
+}
+
 function lifts(groups: Map<string, PostVirality[]>, label: (key: string) => string, now: Date, minPosts: number): Lift[] {
   return [...groups]
     .filter(([, rows]) => rows.length >= minPosts)
@@ -290,6 +319,7 @@ function lifts(groups: Map<string, PostVirality[]>, label: (key: string) => stri
       breakouts: rows.filter((r) => r.breakout).length,
       trend: trendOf(rows, now),
       lastPostedDaysAgo: Math.floor((now.getTime() - Math.max(...rows.map((r) => r.post.postedAt.getTime()))) / DAY_MS),
+      examples: examplesOf(rows),
     }))
     .sort((a, b) => b.lift - a.lift || b.posts - a.posts);
 }
@@ -354,62 +384,86 @@ const dateRu = (d: Date): string => d.toLocaleString("ru-RU", { day: "numeric", 
 
 export type Findings = Omit<ViralityReport, "recommendations">;
 
-function hotStreakTips(report: Findings, labels: Map<string, string>): string[] {
+/** The best example of each lift, one per lift, no repeats. */
+function firstExamples(groups: Lift[]): PostRef[] {
+  const seen = new Set<string>();
+  return groups.flatMap((g) => g.examples.slice(0, 1)).filter((r) => !seen.has(r.id) && seen.add(r.id));
+}
+
+function hotStreakTips(report: Findings, labels: Map<string, string>): Tip[] {
   return report.hotStreak.slice(0, 2).map((hot) => {
     const about = hot.topics.length ? ` на ту же тему (${hot.topics.slice(0, 3).map((k) => labels.get(k) ?? k).join(", ")})` : "";
-    return `Горячая серия: «${headline(hot.post)}» набирает ${x(hot.multiple)} к норме. Выпустите продолжение${about} до ${dateRu(hot.followUpBy)}: следующий пост после хита взлетает заметно чаще.`;
+    return {
+      text: `Горячая серия: «${headline(hot.post)}» набирает ${x(hot.multiple)} к норме. Выпустите продолжение${about} до ${dateRu(hot.followUpBy)}: следующий пост после хита взлетает заметно чаще.`,
+      posts: [refOf(hot.post, hot.multiple)],
+    };
   });
 }
 
-function winnerTips(report: Findings): string[] {
+function winnerTips(report: Findings): Tip[] {
   const winners = report.topics.filter((t) => t.lift >= 1.3);
   if (!winners.length) return [];
-  const list = winners.slice(0, 4).map((t) => `${t.label} ${x(t.lift)}${t.trend === "rising" ? " ↑" : ""}`).join(", ");
+  const listed = winners.slice(0, 4);
+  const list = listed.map((t) => `${t.label} ${x(t.lift)}${t.trend === "rising" ? " ↑" : ""}`).join(", ");
   const stale = winners.filter((t) => t.lastPostedDaysAgo >= 21).slice(0, 2);
   return [
-    `Темы, которые у вас работают: ${list}. Держите их в плане.`,
-    ...stale.map((t) => `«${t.label}» даёт ${x(t.lift)}, но последний пост был ${t.lastPostedDaysAgo} дн. назад — пора вернуться к теме.`),
+    { text: `Темы, которые у вас работают: ${list}. Держите их в плане.`, posts: firstExamples(listed) },
+    ...stale.map((t) => ({ text: `«${t.label}» даёт ${x(t.lift)}, но последний пост был ${t.lastPostedDaysAgo} дн. назад — пора вернуться к теме.`, posts: t.examples })),
   ];
 }
 
-function loserTips(report: Findings): string[] {
-  const losers = report.topics.filter((t) => t.lift <= 0.8 && t.posts >= 3);
+function loserTips(report: Findings): Tip[] {
+  const losers = report.topics.filter((t) => t.lift <= 0.8 && t.posts >= 3).slice(0, 3);
   if (!losers.length) return [];
-  return [`Проседают: ${losers.slice(0, 3).map((t) => `${t.label} ${x(t.lift)}`).join(", ")}. Меняйте подачу или снимайте реже.`];
+  return [{ text: `Проседают: ${losers.map((t) => `${t.label} ${x(t.lift)}`).join(", ")}. Меняйте подачу или снимайте реже.`, posts: firstExamples(losers) }];
 }
 
 /** The best and worst option of one trait group, when they differ by 1.3× or more. */
-function traitContrast(options: Lift[]): string[] {
+function traitContrast(options: Lift[]): Tip[] {
   const best = options[0];
   const worst = options.at(-1)!;
   // A single option has a ratio of 1, so it never passes.
   if (!best || best.lift / worst.lift < 1.3) return [];
-  return [`${best.label}: ${x(best.lift)} против ${x(worst.lift)} у варианта «${worst.label.toLowerCase()}».`];
+  return [{ text: `${best.label}: ${x(best.lift)} против ${x(worst.lift)} у варианта «${worst.label.toLowerCase()}».`, posts: best.examples }];
 }
 
-function traitTips(report: Findings): string[] {
+function traitTips(report: Findings): Tip[] {
   return ["caption:", "hashtags:", "opening:", "surface:"].flatMap((prefix) => traitContrast(report.traits.filter((t) => t.key.startsWith(prefix))));
 }
 
-function shareTip(mature: PostVirality[]): string[] {
-  const shares = median(mature.flatMap((p) => p.drivers.filter((d) => d.signal === "shares").map((d) => d.value)));
+/** The posts with the lowest value of one measure, lowest first. */
+function worst(rows: { post: Post; multiple: number | null; value: number }[]): PostRef[] {
+  return [...rows]
+    .sort((a, b) => a.value - b.value)
+    .slice(0, EXAMPLES)
+    .map((r) => refOf(r.post, r.multiple));
+}
+
+function shareTip(mature: PostVirality[]): Tip[] {
+  const rows = mature.flatMap((p) => p.drivers.filter((d) => d.signal === "shares").map((d) => ({ post: p.post, multiple: p.multiple, value: d.value })));
+  const shares = median(rows.map((r) => r.value));
   if (shares === null || shares >= TYPICAL_SHARES_PER_LIKE) return [];
-  return [`Репостов мало: ${(shares * 100).toFixed(1)} на 100 лайков. У вирусных рилсов около 12 — делайте ролики, которые хочется отправить другу (место, куда стоит поехать; лайфхак; «отправь тому, с кем…»).`];
+  return [{
+    text: `Репостов мало: ${(shares * 100).toFixed(1)} на 100 лайков. У вирусных рилсов около 12 — делайте ролики, которые хочется отправить другу (место, куда стоит поехать; лайфхак; «отправь тому, с кем…»).`,
+    posts: worst(rows),
+  }];
 }
 
-function skipTip(mature: PostVirality[]): string[] {
-  const skip = median(mature.flatMap((p) => (p.insights.skipRate === undefined ? [] : [p.insights.skipRate])));
+function skipTip(mature: PostVirality[]): Tip[] {
+  const rows = mature.flatMap((p) => (p.insights.skipRate === undefined ? [] : [{ post: p.post, multiple: p.multiple, value: -p.insights.skipRate }]));
+  const skip = median(rows.map((r) => -r.value));
   if (skip === null || skip <= THRESHOLDS.skipBroken) return [];
-  return [`Первые 3 секунды теряют ${(skip * 100).toFixed(0)}% зрителей. Начинайте с самого сильного кадра, а не с подводки.`];
+  return [{ text: `Первые 3 секунды теряют ${(skip * 100).toFixed(0)}% зрителей. Начинайте с самого сильного кадра, а не с подводки.`, posts: worst(rows) }];
 }
 
-function secondLifeTips(report: Findings): string[] {
-  return report.secondLife
-    .slice(0, 2)
-    .map((p) => `Второй шанс: «${headline(p.post)}» (${x(p.multiple!)}, ${Math.round(p.ageHours / 24)} дн. назад) — перемонтируйте с новым началом и выложите снова.`);
+function secondLifeTips(report: Findings): Tip[] {
+  return report.secondLife.slice(0, 2).map((p) => ({
+    text: `Второй шанс: «${headline(p.post)}» (${x(p.multiple!)}, ${Math.round(p.ageHours / 24)} дн. назад) — перемонтируйте с новым началом и выложите снова.`,
+    posts: [refOf(p.post, p.multiple)],
+  }));
 }
 
-export function recommend(report: Findings, labels: Map<string, string>): string[] {
+export function recommend(report: Findings, labels: Map<string, string>): Tip[] {
   const mature = report.posts.filter((p) => p.mature);
   return [
     ...hotStreakTips(report, labels),

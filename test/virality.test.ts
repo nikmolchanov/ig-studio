@@ -14,7 +14,9 @@ import {
   type Findings,
   type HotPost,
   type Lift,
+  type PostRef,
   type PostVirality,
+  type Tip,
   type ViralityReport,
 } from "../src/domain/virality.ts";
 
@@ -177,11 +179,30 @@ describe("analyze", () => {
     expect(report.secondLife.map((p) => p.post.id)).toEqual(["d3"]);
   });
   it("turns the findings into recommendations", () => {
-    const text = report.recommendations.join("\n");
+    const text = report.recommendations.map((t) => t.text).join("\n");
     expect(text).toContain("Горячая серия");
     expect(text).toContain("Темы, которые у вас работают");
     expect(text).toContain("Второй шанс");
     expect(text).toContain("Репостов мало");
+  });
+  it("links every tip that is about posts to those posts", () => {
+    const hot = report.recommendations.find((t) => t.text.startsWith("Горячая серия"))!;
+    expect(hot.posts.map((p) => p.id)).toEqual(["d0"]);
+    expect(hot.posts[0]!.permalink).toBe(report.hotStreak[0]!.post.permalink);
+    const second = report.recommendations.find((t) => t.text.startsWith("Второй шанс"))!;
+    expect(second.posts.map((p) => p.id)).toEqual(["d3"]);
+    expect(report.recommendations.find((t) => t.text.startsWith("Темы, которые"))!.posts.length).toBeGreaterThan(0);
+  });
+  it("gives every topic and trait up to three example posts, best first", () => {
+    for (const lift of [...report.topics, ...report.traits]) {
+      expect(lift.examples.length).toBeGreaterThan(0);
+      expect(lift.examples.length).toBeLessThanOrEqual(Math.min(3, lift.posts));
+      const multiples = lift.examples.map((e) => e.multiple!);
+      expect(multiples).toEqual([...multiples].sort((a, b) => b - a));
+    }
+    const topic = report.topics[0]!;
+    const members = report.posts.filter((p) => p.topics.includes(topic.key)).map((p) => p.post.id);
+    expect(topic.examples.every((e) => members.includes(e.id))).toBe(true);
   });
   it("seeds a niche research request with the account's own topics", () => {
     const brief = nicheBrief(report, "Дрон-видео из путешествий");
@@ -466,6 +487,7 @@ describe("recommend", () => {
     secondLife: [],
     ...over,
   });
+  const ref = (id: string): PostRef => ({ id, permalink: `https://instagram.com/p/${id}`, title: id, multiple: 1 });
   const lift = (key: string, value: number, over: Partial<Lift> = {}): Lift => ({
     key,
     label: key.toUpperCase(),
@@ -474,19 +496,24 @@ describe("recommend", () => {
     breakouts: 0,
     trend: "steady",
     lastPostedDaysAgo: 1,
+    examples: [ref(`${key}-1`), ref(`${key}-2`)],
     ...over,
   });
+  const texts = (tips: Tip[]) => tips.map((t) => t.text);
+  const ids = (tip: Tip | undefined) => tip!.posts.map((p) => p.id);
   const virality = (over: object) => ({ mature: true, insights: {}, drivers: [], ...over }) as unknown as PostVirality;
 
   it("says nothing without findings", () => {
-    expect(recommend(findings({}), new Map())).toEqual([]);
+    expect(texts(recommend(findings({}), new Map()))).toEqual([]);
   });
   it("follows up the two hottest posts, naming up to three of their topics", () => {
     const hot = (id: string, multiple: number): HotPost => ({ post: post(id, 1, `Пост ${id}`), multiple, followUpBy: NOW, topics: ["a", "b", "c", "d"] });
     const tips = recommend(findings({ hotStreak: [hot("1", 9), hot("2", 4), hot("3", 3)] }), new Map([["a", "A"], ["b", "B"], ["c", "C"], ["d", "D"]]));
     expect(tips).toHaveLength(2);
-    expect(tips[0]).toContain("«Пост 1» набирает ×9.0 к норме. Выпустите продолжение на ту же тему (A, B, C) до ");
-    expect(tips[1]).toContain("«Пост 2» набирает ×4.0");
+    expect(tips[0]!.text).toContain("«Пост 1» набирает ×9.0 к норме. Выпустите продолжение на ту же тему (A, B, C) до ");
+    expect(tips[1]!.text).toContain("«Пост 2» набирает ×4.0");
+    expect(ids(tips[0])).toEqual(["1"]);
+    expect(tips[0]!.posts[0]).toMatchObject({ title: "Пост 1", multiple: 9 });
   });
   it("lists winning topics from ×1.3 and the ones not posted for 21 days or more", () => {
     const topics = [
@@ -497,15 +524,20 @@ describe("recommend", () => {
       lift("e", 1.4, { lastPostedDaysAgo: 20 }),
       lift("f", 1.35),
     ];
-    expect(recommend(findings({ topics }), new Map())).toEqual([
+    const tips = recommend(findings({ topics }), new Map());
+    expect(texts(tips)).toEqual([
       "Темы, которые у вас работают: A ×1.3 ↑, C ×2.0, D ×1.5, E ×1.4. Держите их в плане.",
       "«A» даёт ×1.3, но последний пост был 30 дн. назад — пора вернуться к теме.",
       "«D» даёт ×1.5, но последний пост был 21 дн. назад — пора вернуться к теме.",
     ]);
+    expect(ids(tips[0])).toEqual(["a-1", "c-1", "d-1", "e-1"]); // the best example of each listed topic
+    expect(ids(tips[1])).toEqual(["a-1", "a-2"]);
   });
   it("lists falling topics at ×0.8 or less with three posts or more", () => {
     const topics = [lift("a", 0.8, { posts: 3 }), lift("b", 0.79, { posts: 2 }), lift("c", 0.81, { posts: 5 }), lift("d", 0.5, { posts: 4 })];
-    expect(recommend(findings({ topics }), new Map())).toEqual(["Проседают: A ×0.8, D ×0.5. Меняйте подачу или снимайте реже."]);
+    const tips = recommend(findings({ topics }), new Map());
+    expect(texts(tips)).toEqual(["Проседают: A ×0.8, D ×0.5. Меняйте подачу или снимайте реже."]);
+    expect(ids(tips[0])).toEqual(["a-1", "d-1"]);
   });
   it("compares the best and worst option of a trait group when they differ by 1.3× or more", () => {
     const traits = [
@@ -516,36 +548,39 @@ describe("recommend", () => {
       lift("surface:AD", 1, { label: "Реклама" }),
       lift("hashtags:0", 3, { label: "Без хэштегов" }),
     ];
-    expect(recommend(findings({ traits }), new Map())).toEqual([
+    const tips = recommend(findings({ traits }), new Map());
+    expect(texts(tips)).toEqual([
       "Длинная подпись: ×0.7 против ×0.5 у варианта «без подписи».",
       "Рилс: ×2.0 против ×1.0 у варианта «реклама».",
     ]);
+    expect(ids(tips[1])).toEqual(["surface:REELS-1", "surface:REELS-2"]);
   });
   it("asks for shares below 1 per 55 likes", () => {
-    const shares = (value: number) => virality({ drivers: [{ signal: "shares", value, vsNormal: 1, points: 0 }] });
-    expect(recommend(findings({ posts: [shares(1 / 55)] }), new Map())).toEqual([]);
-    const tips = recommend(findings({ posts: [shares(0.01), virality({ mature: false, drivers: [{ signal: "shares", value: 0, vsNormal: 1, points: 0 }] })] }), new Map());
+    const shares = (value: number, id = "s") => virality({ post: post(id, 3), multiple: 1, drivers: [{ signal: "shares", value, vsNormal: 1, points: 0 }] });
+    expect(texts(recommend(findings({ posts: [shares(1 / 55)] }), new Map()))).toEqual([]);
+    const tips = recommend(findings({ posts: [shares(0.01, "a"), shares(0.004, "b"), shares(0.02, "c"), shares(0.03, "d"), virality({ mature: false, drivers: [{ signal: "shares", value: 0, vsNormal: 1, points: 0 }] })] }), new Map());
     expect(tips).toHaveLength(1);
-    expect(tips[0]).toMatch(/^Репостов мало: 1\.0 на 100 лайков\./);
+    expect(tips[0]!.text).toMatch(/^Репостов мало: 1\.5 на 100 лайков\./);
+    expect(ids(tips[0])).toEqual(["b", "a", "c"]); // fewest shares first
   });
   it("asks for a stronger opening when more than 45% skip, counting only reels that report it", () => {
-    const skip = (skipRate?: number) => virality({ insights: skipRate === undefined ? {} : { skipRate } });
-    expect(recommend(findings({ posts: [skip(0.45)] }), new Map())).toEqual([]);
-    expect(recommend(findings({ posts: [skip(0.5), skip(0.5), skip()] }), new Map())).toEqual([
-      "Первые 3 секунды теряют 50% зрителей. Начинайте с самого сильного кадра, а не с подводки.",
-    ]);
+    const skip = (skipRate?: number, id = "k") => virality({ post: post(id, 3), multiple: 1, insights: skipRate === undefined ? {} : { skipRate } });
+    expect(texts(recommend(findings({ posts: [skip(0.45)] }), new Map()))).toEqual([]);
+    const tips = recommend(findings({ posts: [skip(0.5, "a"), skip(0.5, "b"), skip(), skip(0.9, "c"), skip(0.4, "d")] }), new Map());
+    expect(texts(tips)).toEqual(["Первые 3 секунды теряют 50% зрителей. Начинайте с самого сильного кадра, а не с подводки."]);
+    expect(ids(tips[0])).toEqual(["c", "a", "b"]); // most skipped first
   });
   it("names the age of a second-life post in days", () => {
     const old = virality({ post: post("o", 62.5, "Старый хит"), multiple: 6, ageHours: 1500 });
-    expect(recommend(findings({ secondLife: [old] }), new Map())).toEqual([
-      "Второй шанс: «Старый хит» (×6.0, 63 дн. назад) — перемонтируйте с новым началом и выложите снова.",
-    ]);
+    const tips = recommend(findings({ secondLife: [old] }), new Map());
+    expect(texts(tips)).toEqual(["Второй шанс: «Старый хит» (×6.0, 63 дн. назад) — перемонтируйте с новым началом и выложите снова."]);
+    expect(ids(tips[0])).toEqual(["o"]);
   });
 });
 
 describe("nicheBrief boundaries", () => {
   it("puts a topic at exactly ×1 among the working ones and the first weaker one among the others", () => {
-    const t = (label: string, lift: number): Lift => ({ key: label, label, posts: 2, lift, breakouts: 0, trend: "steady", lastPostedDaysAgo: 1 });
+    const t = (label: string, lift: number): Lift => ({ key: label, label, posts: 2, lift, breakouts: 0, trend: "steady", lastPostedDaysAgo: 1, examples: [] });
     const brief = nicheBrief({ topics: [t("ровно", 1), t("ниже", 0.99)] } as ViralityReport, "");
     expect(brief).toContain("Мои темы, которые работают лучше нормы: ровно (×1.0, 2 постов).");
     expect(brief).toContain("Темы ниже нормы: ниже (×1.0).");

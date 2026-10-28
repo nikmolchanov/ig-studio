@@ -239,6 +239,13 @@ function drivers(row) {
   return top.map((d) => h("span", { class: `tag ${d.points > 0 ? "good" : d.points < 0 ? "bad" : ""}` }, `${SIGNALS[d.signal]} ${d.points > 0 ? "+" : ""}${d.points}`));
 }
 
+/** Links to the reels a finding is about, each opening on Instagram. */
+function reelLinks(refs) {
+  if (!refs?.length) return null;
+  return h("div", { class: "reel-links small" }, refs.map((r) =>
+    h("a", { href: r.permalink, target: "_blank", rel: "noreferrer", title: r.title }, `${r.title}${r.multiple == null ? "" : ` · ${r.multiple.toFixed(1)}×`}`)));
+}
+
 function scoreTag(row) {
   const [label, cls] = LEVELS[row.level];
   return h("span", { class: `tag ${cls}`, title: label }, `${row.score} · ${label}`);
@@ -260,6 +267,7 @@ async function viralityPage() {
     ["Взлётов", (t) => t.breakouts, "num"],
     ["Тренд", (t) => TRENDS[t.trend]],
     ["Последний пост", (t) => `${t.lastPostedDaysAgo} дн. назад`],
+    ["Рилсы", (t) => reelLinks(t.examples)],
   ];
   const postColumns = [
     ["Индекс", scoreTag],
@@ -276,12 +284,12 @@ async function viralityPage() {
     h("p", { class: "muted" }, "Каждый пост сравнивается с вашей нормой — медианой последних 20 постов старше 48 часов. Индекс 0–100 складывается из просмотров к норме, репостов, сохранений, комментариев и досмотра первых 3 секунд."),
     h("div", { class: "grid kpis" }, kpis.map(([label, value]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, label)))),
     h("div", { class: "row spread" }, h("h2", {}, "Что делать"), h("button", { class: "primary", onclick: () => openStudio("ig-viral", brief) }, "Тренды ниши с ig-viral")),
-    h("div", { class: "panel" }, report.recommendations.length ? h("ul", { class: "stack" }, report.recommendations.map((r) => h("li", {}, r))) : h("p", { class: "muted" }, "Данных пока мало для выводов.")),
+    h("div", { class: "panel" }, report.recommendations.length ? h("ul", { class: "stack" }, report.recommendations.map((tip) => h("li", {}, tip.text, reelLinks(tip.posts)))) : h("p", { class: "muted" }, "Данных пока мало для выводов.")),
     h("h2", {}, "Темы профиля"),
     h("p", { class: "muted small" }, "Хэштеги и слова из подписей, которые встречаются хотя бы в двух постах. «К норме» — среднее по постам темы с поправкой на малое число постов."),
     liftTable(report.topics, topicColumns),
     h("h2", {}, "Формат"),
-    liftTable(report.traits, topicColumns.slice(0, 3)),
+    liftTable(report.traits, [...topicColumns.slice(0, 3), topicColumns.at(-1)]),
     h("h2", {}, "Посты по индексу"),
     liftTable(report.posts, postColumns),
   );
