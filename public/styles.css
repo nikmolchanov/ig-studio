@@ -15,8 +15,9 @@
   --bad: #b3261e;
   --warn-bg: #f1e2b8;
   --radius: 20px;
-  --font: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --display: "Lilita One", "Outfit", ui-sans-serif, sans-serif;
+  /* macOS system fonts: SF Pro Text for body, SF Pro Display for headings. */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
   color-scheme: light;
   accent-color: var(--ink);
 }
@@ -62,7 +63,8 @@ body {
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.5 var(--font);
+  font: 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
 }
 a { color: var(--ink); text-underline-offset: 2px; }
 .sidebar {
@@ -74,7 +76,7 @@ a { color: var(--ink); text-underline-offset: 2px; }
   top: 0;
   height: 100vh;
 }
-.brand { font-family: var(--display); font-size: 26px; line-height: 1.1; padding: 0 10px; }
+.brand { font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: -0.02em; line-height: 1.1; padding: 0 10px; }
 .account { padding: 4px 8px 16px; font-size: 13px; }
 nav a {
   display: block;
@@ -86,7 +88,7 @@ nav a {
 nav a:hover { background: var(--accent-soft); }
 nav a.active { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 main { flex: 1; min-width: 0; padding: 24px 32px 64px; max-width: 1200px; }
-h1 { font-family: var(--display); font-weight: 400; font-size: 36px; line-height: 1.1; margin: 0 0 18px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 30px; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 18px; }
 h2 { font-size: 18px; font-weight: 600; margin: 28px 0 10px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -96,7 +98,7 @@ h2 { font-size: 18px; font-weight: 600; margin: 28px 0 10px; }
 .panel { background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--line); border-radius: var(--radius); padding: 18px; }
 .grid { display: grid; gap: 12px; }
 .kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-.kpi .value { font-family: var(--display); font-size: 30px; line-height: 1.1; }
+.kpi .value { font-family: var(--display); font-weight: 600; font-size: 28px; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .kpi .label { color: var(--muted); font-size: 12px; }
 .two { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -166,3 +168,4 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 button.tag-action { white-space: nowrap; display: inline-block; margin: 3px 4px 0 0; padding: 2px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
 button.tag-action:hover { border-color: var(--ink); background: var(--panel); }
 button.tag-action::after { content: " →"; opacity: 0.6; }
+.trial-row { display: grid; gap: 4px; }
