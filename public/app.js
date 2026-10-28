@@ -166,15 +166,59 @@ function multipleTag(m) {
   return h("span", { class: `tag ${m >= 1.5 ? "good" : m < 0.7 ? "bad" : ""}` }, `${m.toFixed(2)}×`);
 }
 
+/** What a reel looks like to a skill: link, caption and the numbers the advice came from. */
+function reelBrief(r) {
+  const i = r.insights;
+  const facts = [
+    i.views != null ? `просмотры ${num(i.views)}` : null,
+    i.reach != null ? `охват ${num(i.reach)}` : null,
+    r.multiple != null ? `${r.multiple.toFixed(2)}× к норме аккаунта` : null,
+    i.skipRate != null ? `skip rate ${pct(i.skipRate)}` : null,
+    i.avgWatchMs != null ? `среднее время просмотра ${(i.avgWatchMs / 1000).toFixed(1)} с` : null,
+    `лайки ${num(r.post.likes)}`,
+    i.shares != null ? `репосты ${num(i.shares)}` : null,
+    i.saved != null ? `сохранения ${num(i.saved)}` : null,
+  ].filter(Boolean).join(", ");
+  return `Рилс: ${r.post.permalink} (${date(r.post.postedAt)})\nЦифры: ${facts}.\nПодпись:\n${r.post.caption || "(без подписи)"}`;
+}
+
+/** Each scorecard advice: label, style, hint, and the skill run that acts on it. */
 const ADVICE = {
-  "recut-opening": ["перемонтировать начало", "bad", "Skip выше нормы аккаунта или выше 45%: перепишите первую фразу, начните с пика, текст с первого кадра."],
-  "make-sendable": ["нужен повод переслать", "bad", "Начало держит, но меньше 5 репостов на 100 лайков: кому и зачем это переслать?"],
-  "follow-up-48h": ["продолжение за 48 ч", "good", "Сильный сигнал: выпустите продолжение в течение 24–48 часов."],
-  "remake": ["в список переделок", "", "Кандидат на новую версию через Trial Reels: новое начало, субтитры, монтаж короче."],
+  "recut-opening": {
+    label: "перемонтировать начало",
+    cls: "bad",
+    hint: "Skip выше нормы аккаунта или выше 45%. Нажмите — AI-студия предложит новое начало для этого рилса.",
+    skill: "ig-reel",
+    task: "Перемонтируй начало этого рилса: его слишком часто пролистывают в первые 3 секунды. Я не переснимаю, а перемонтирую готовые кадры. Дай: 3 варианта новой первой фразы и текста на экране (до 8 слов, без приветствия, с конкретикой), какой момент поставить в первый кадр, что вырезать, чтобы ролик стал на 20–40% короче, и чем закончить, чтобы его пересматривали. В конце — как выложить новую версию как Trial Reel.",
+  },
+  "make-sendable": {
+    label: "нужен повод переслать",
+    cls: "bad",
+    hint: "Начало держит, но меньше 5 репостов на 100 лайков. Нажмите — AI-студия добавит повод переслать.",
+    skill: "ig-caption",
+    task: "Этот рилс досматривают, но почти не пересылают. Перепиши подпись так, чтобы её хотелось отправить конкретному человеку: назови, кому («отправь тому, кто…»), добавь полезную деталь или сюрприз, одну просьбу — отправить. И подскажи одну строку текста на экране, которая делает ролик пересылаемым.",
+  },
+  "follow-up-48h": {
+    label: "продолжение за 48 ч",
+    cls: "good",
+    hint: "Сильный сигнал. Нажмите — AI-студия напишет продолжение этого рилса.",
+    skill: "ig-reel",
+    withComments: true,
+    task: "Этот рилс выстрелил. Напиши продолжение, которое я выложу в ближайшие 24–48 часов: часть 2, другая сторона истории или ответ на главный вопрос из комментариев. Хук, текст на экране, план кадров и подпись с просьбой подписаться на следующую часть.",
+  },
+  remake: {
+    label: "в список переделок",
+    cls: "",
+    hint: "Кандидат на новую версию. Нажмите — AI-студия составит план переделки для Trial Reels.",
+    skill: "ig-reel",
+    withComments: true,
+    task: "Сделай план новой версии этого рилса для Trial Reels: минимум две реальные перемены (новое начало с пика или новой первой фразой, вшитые субтитры или текст на экране, монтаж короче на 20–40%, ответ на комментарий к оригиналу), новая подпись и как понять, что версия сработала.",
+  },
 };
 
-/** The playbook's three numbers for a reel and what to do with it. */
-function scorecardCell(card) {
+/** The playbook's three numbers for a reel, and a button for each thing to do about it. */
+function scorecardCell(r) {
+  const card = r.scorecard;
   if (!card) return "—";
   const nums = [
     card.skipRate == null ? null : `skip ${pct(card.skipRate)}`,
@@ -182,7 +226,10 @@ function scorecardCell(card) {
   ].filter(Boolean).join(" · ");
   return h("div", {},
     nums ? h("div", { class: "small" }, nums) : null,
-    card.advice.map((a) => h("span", { class: `tag ${ADVICE[a][1]}`, title: ADVICE[a][2] }, ADVICE[a][0])));
+    card.advice.map((a) => {
+      const advice = ADVICE[a];
+      return h("button", { class: `tag tag-action ${advice.cls}`, title: advice.hint, onclick: () => openStudio(advice.skill, `${advice.task}\n\n${reelBrief(r)}`, advice.withComments ? r.post.id : "") }, advice.label);
+    }));
 }
 
 function postsTable(rows) {
@@ -207,7 +254,7 @@ function postsTable(rows) {
           h("td", { class: "num" }, num(r.post.comments)),
           ["saved", "shares"].map((k) => h("td", { class: "num" }, num(r.insights[k]))),
           h("td", { class: "num" }, pct(r.engagement)),
-          h("td", {}, scorecardCell(r.scorecard)),
+          h("td", {}, scorecardCell(r)),
           h("td", {}, h("button", { class: "small", onclick: () => openStudio("ig-reply", "Подготовь черновики ответов на комментарии под этим постом.", r.post.id) }, "Ответы")),
         ),
       ),
@@ -217,7 +264,7 @@ function postsTable(rows) {
 
 async function postsPage() {
   const rows = await api("/api/posts?limit=50");
-  return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Колонка «Плейбук» — скоркарта правил вирусных рилсов: skip rate, репосты на 100 лайков и что делать дальше (наведите на метку)."), postsTable(rows));
+  return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Колонка «Плейбук» — скоркарта правил вирусных рилсов: skip rate, репосты на 100 лайков и что делать дальше: нажмите на кнопку, и AI-студия подготовит это для конкретного рилса."), postsTable(rows));
 }
 
 const LEVELS = { low: ["низкий", "bad"], medium: ["средний", ""], high: ["высокий", "good"], very_high: ["очень высокий", "good"] };
