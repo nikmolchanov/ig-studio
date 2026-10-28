@@ -140,3 +140,23 @@ describe("scorePosts", () => {
     expect(cards.a).toMatchObject({ timesNormal: null, skipRate: null, sharesPer100Likes: null, advice: [] });
   });
 });
+
+describe("scorecard edges", () => {
+  const base = { views: 1000, likes: 100, shares: 6, skipRate: 0.31 };
+  it("does not call exactly 45% skip a broken opening, nor exactly 35% a remake", () => {
+    expect(scoreReel({ ...base, skipRate: 0.45 }, 1000, null).advice).toEqual([]);
+    expect(scoreReel({ ...base, skipRate: 0.35 }, 1000, null).advice).toEqual([]);
+    expect(scoreReel({ ...base, skipRate: 0.38 }, 1000, 0.38).advice).toEqual([]); // equal to the account's normal is not above it
+  });
+  it("keeps a zero as a measured zero, not as missing", () => {
+    const post = { id: "a", caption: "", kind: "VIDEO" as const, surface: "REELS" as const, mediaUrl: null, thumbnailUrl: null, permalink: "", postedAt: new Date(0), likes: 10, comments: 0 };
+    const cards = scorePosts([
+      { post, insights: { views: 0, shares: 0, skipRate: 0 } },
+      { post: { ...post, id: "b" }, insights: { views: 10, shares: 1, skipRate: 0.5 } },
+    ]);
+    expect(cards.a).toMatchObject({ timesNormal: 0, sharesPer100Likes: 0, skipRate: 0 });
+  });
+  it("states the thresholds as percents for the skills", () => {
+    expect(describePlaybook(null)).toContain("skip < 40% target, < 30% strong");
+  });
+});

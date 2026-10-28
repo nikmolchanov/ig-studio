@@ -51,8 +51,8 @@ const SKIP_BANDS: [upTo: number, chance: number][] = [
   [0.5, 0.04],
   [0.55, 0.03],
   [0.6, 0.02],
+  [Infinity, 0.01],
 ];
-const LOWEST_CHANCE = 0.01;
 
 export const PLAYBOOK = {
   source: {
@@ -179,7 +179,8 @@ export const PLAYBOOK = {
 } as const;
 
 export function breakoutChanceForSkip(skipRate: number): number {
-  return SKIP_BANDS.find(([upTo]) => skipRate < upTo)?.[1] ?? LOWEST_CHANCE;
+  // The last band is open-ended, so every skip rate finds one.
+  return SKIP_BANDS.find(([upTo]) => skipRate < upTo)![1];
 }
 
 export type Advice = "recut-opening" | "make-sendable" | "follow-up-48h" | "remake";
@@ -308,7 +309,7 @@ const WEAK_ASK = /(коммент|напиши|ссылк\p{L}*\s+в\s+(шапк
 /** Checks the caption under a reel against the book's caption findings. */
 export function lintCaption(caption: string): LintIssue[] {
   if (!caption.trim()) return [{ code: "blank", message: "Пустая подпись — худший вариант (0,78×)." }];
-  const hashtags = caption.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0;
+  const hashtags = [...caption.matchAll(/#[\p{L}\p{N}_]+/gu)].length;
   const text = caption.replace(/#[\p{L}\p{N}_]+/gu, "");
   const issues: LintIssue[] = [];
   if (hashtags > THRESHOLDS.maxHashtags) issues.push({ code: "too-many-hashtags", message: `Хештегов ${hashtags}; 6 и больше — 0,91×, держите 1–5.` });
