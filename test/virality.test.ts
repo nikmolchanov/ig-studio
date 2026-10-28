@@ -3,11 +3,19 @@ import type { Post, PostInsights as Insights, ViewSnapshot } from "../src/domain
 import {
   analyze,
   groupLift,
+  headline,
+  level,
   nicheBrief,
   normals,
+  recommend,
   scorePosts,
   traitsOf,
   viewsAtAge,
+  type Findings,
+  type HotPost,
+  type Lift,
+  type PostVirality,
+  type ViralityReport,
 } from "../src/domain/virality.ts";
 
 const NOW = new Date("2026-10-27T12:00:00Z");
@@ -179,5 +187,368 @@ describe("analyze", () => {
     const brief = nicheBrief(report, "Дрон-видео из путешествий");
     expect(brief).toContain("#drone");
     expect(brief).toContain("О профиле: Дрон-видео из путешествий");
+  });
+});
+
+// ---------- exact values and boundaries ----------
+
+const at = (daysAgo: number) => new Date(NOW.getTime() - daysAgo * DAY);
+const byId = (rows: PostVirality[]) => new Map(rows.map((r) => [r.post.id, r]));
+const pointsOf = (r: PostVirality) => Object.fromEntries(r.drivers.map((d) => [d.signal, d.points]));
+const driver = (r: PostVirality, signal: string) => r.drivers.find((d) => d.signal === signal);
+
+describe("level", () => {
+  it("has its boundaries at 35, 55 and 75", () => {
+    expect([34, 35, 54, 55, 74, 75].map(level)).toEqual(["low", "medium", "medium", "high", "high", "very_high"]);
+  });
+});
+
+describe("score arithmetic", () => {
+  // Normal 1000 views; shares 2 per 100 likes, saves 1% of reach, comments 5 per 100 likes.
+  const typical = (id: string): [Post, Insights] => [post(id, 5), { views: 1000, reach: 800, shares: 2, saved: 8 }];
+  const rows: [Post, Insights][] = [
+    typical("a"),
+    typical("b"),
+    typical("c"),
+    typical("d"),
+    [post("top", 5), { views: 8000, reach: 8000, shares: 2, saved: 80 }],
+    [post("half", 5), { views: 1500, reach: 1500, shares: 2, saved: 15 }],
+    [post("five", 5), { views: 5000, reach: 5000, shares: 2, saved: 50 }],
+    [post("flop", 5, "", 100, 0), { views: 250, reach: 250, shares: 0, saved: 0, skipRate: 0.9 }],
+  ];
+  const scored = byId(scorePosts({ posts: rows.map((r) => r[0]), insights: Object.fromEntries(rows.map(([p, i]) => [p.id, i])), now: NOW }));
+
+  it("adds the points of every driver to 50", () => {
+    const top = scored.get("top")!;
+    expect(pointsOf(top)).toEqual({ views: 42, shares: 0, saves: 0, comments: 0 });
+    expect(top.score).toBe(92);
+  });
+  it("rounds points to one decimal", () => {
+    expect(pointsOf(scored.get("half")!).views).toBe(8.2); // 14 × log2(1.5)
+  });
+  it("never goes below 0", () => {
+    const flop = scored.get("flop")!;
+    expect(pointsOf(flop)).toEqual({ views: -28, shares: -16, saves: -10, comments: -6, skip: -10 });
+    expect(flop.score).toBe(0);
+  });
+  it("smooths a zero rate against the account's rate", () => {
+    expect(driver(scored.get("flop")!, "shares")!.vsNormal).toBeCloseTo(0.002 / 0.022, 9);
+  });
+  it("keeps the raw rates as driver values", () => {
+    const top = scored.get("top")!;
+    expect(driver(top, "comments")!.value).toBe(0.05);
+    expect(driver(top, "saves")!.value).toBe(0.01);
+    expect(driver(top, "shares")!.value).toBe(0.02);
+  });
+  it("calls exactly 5× normal a breakout", () => {
+    expect(scored.get("five")!.multiple).toBe(5);
+    expect(scored.get("five")!.breakout).toBe(true);
+  });
+});
+
+describe("scoring without a normal", () => {
+  const young = (id: string) => post(id, 0.1, "", 0, 3);
+  const ids = ["s0", "s30", "s435", "s90"];
+  const skips = [0, 0.3, 0.435, 0.9];
+  const rows = scorePosts({
+    posts: ids.map((id) => young(id)),
+    insights: Object.fromEntries(ids.map((id, i) => [id, { views: 10, saved: 5, skipRate: skips[i]! }])),
+    now: NOW,
+  });
+
+  it("gives no points to a signal that has nothing to compare with", () => {
+    const r = rows[0]!;
+    expect(r.multiple).toBeNull();
+    expect(driver(r, "views")!.points).toBe(0);
+    expect(driver(r, "comments")!.points).toBe(0);
+  });
+  it("counts comments per like with at least one like, and saves only with reach", () => {
+    expect(driver(rows[0]!, "comments")!.value).toBe(3);
+    expect(rows[0]!.drivers.map((d) => d.signal)).not.toContain("saves");
+  });
+  it("scores skip rate against the playbook: 57% is 0, 30% is +10, capped at -10 and +15", () => {
+    expect(rows.map((r) => driver(r, "skip")!.points)).toEqual([15, 10, 5, -10]);
+    expect(rows[1]!.score).toBe(60);
+  });
+});
+
+describe("view history", () => {
+  const postedAt = at(1);
+  const snap = (hours: number, views: number, postId = "p"): ViewSnapshot => ({ postId, at: new Date(postedAt.getTime() + hours * HOUR), views });
+
+  it("reads unsorted snapshots, exact at a snapshot and at posting time", () => {
+    const snaps = [snap(6, 1000), snap(2, 100), snap(4, 300)];
+    expect(viewsAtAge(snaps, postedAt, 3)).toBe(200);
+    expect(viewsAtAge(snaps, postedAt, 5)).toBe(650);
+    expect(viewsAtAge(snaps, postedAt, 0)).toBe(0);
+    expect(viewsAtAge(snaps, postedAt, 6)).toBe(1000);
+  });
+  it("takes velocity from the last two snapshots in time order", () => {
+    const p = post("p", 1);
+    const velocity = (snapshots: ViewSnapshot[]) => scorePosts({ posts: [p], insights: { p: { views: 900 } }, snapshots, now: NOW })[0]!.velocity;
+    expect(velocity([snap(3, 700), snap(1, 100), snap(4, 1500), snap(2, 300)])).toBe(800);
+    expect(velocity([snap(3, 900)])).toBeNull();
+    expect(velocity([snap(3, 900), snap(3, 900)])).toBeNull();
+  });
+
+  describe("pace", () => {
+    const y = post("y", 0.25); // 6 hours old
+    const others = ["c1", "c2", "c3"].map((id) => post(id, 10));
+    const paceWith = (third: ViewSnapshot[]) => {
+      const snapshots = [
+        ...["c1", "c2"].map((id) => ({ postId: id, at: new Date(others[0]!.postedAt.getTime() + 12 * HOUR), views: 600 })),
+        ...third,
+      ];
+      const insights = { y: { views: 1200 }, c1: { views: 1000 }, c2: { views: 1000 }, c3: { views: 1000 } };
+      return scorePosts({ posts: [y, ...others], insights, snapshots, now: NOW }).find((r) => r.post.id === "y")!.pace;
+    };
+    const c3 = (hours: number, views: number) => [{ postId: "c3", at: new Date(others[2]!.postedAt.getTime() + hours * HOUR), views }];
+
+    it("needs three other posts that reached the same age", () => {
+      expect(paceWith(c3(2, 50))).toBeNull(); // c3 has no snapshot at 6 hours or later
+      expect(paceWith(c3(12, 600))).toBe(4);
+    });
+    it("leaves out a post with no views yet at that age, and keeps one with a single view", () => {
+      expect(paceWith(c3(12, 0))).toBeNull();
+      expect(paceWith(c3(12, 2))).toBe(4); // median of 300, 300, 1
+    });
+  });
+
+  it("judges a mature post by views even when it has a pace", () => {
+    const m = post("m", 100 / 24);
+    const old = ["o1", "o2", "o3"].map((id) => post(id, 300 / 24));
+    const snapshots = old.flatMap((p) => [24, 250].map((h) => ({ postId: p.id, at: new Date(p.postedAt.getTime() + h * HOUR), views: h * 10 })));
+    const insights = Object.fromEntries([m, ...old].map((p) => [p.id, { views: 1000 }]));
+    const row = scorePosts({ posts: [m, ...old], insights, snapshots, now: NOW }).find((r) => r.post.id === "m")!;
+    expect(row.pace).not.toBeNull();
+    expect(row.drivers[0]!.signal).toBe("views");
+  });
+});
+
+describe("the normal", () => {
+  it("counts a post exactly 48 hours old as mature, for views and for rates", () => {
+    const posts = [post("edge", 2, "", 100), post("old", 3, "", 100)];
+    const insights = { edge: { views: 3000, shares: 10 }, old: { views: 1000, shares: 2 } };
+    expect(normals(posts, insights, NOW).REELS).toBe(2000);
+    const rows = byId(scorePosts({ posts, insights, now: NOW }));
+    const old = rows.get("old")!;
+    expect(rows.get("edge")!.mature).toBe(true);
+    expect(driver(old, "shares")!.vsNormal).toBeCloseTo((0.02 + 0.006) / (0.06 + 0.006), 9);
+  });
+  it("takes the 20 newest mature posts, in whatever order they come", () => {
+    // Newest 20: ten at 100 and ten at 200, median 150. The 21st, oldest, has 1000.
+    const posts = Array.from({ length: 21 }, (_, i) => post(`p${i}`, 3 + i));
+    const views = [100, ...Array(9).fill(100), ...Array(10).fill(200), 1000];
+    const insights = Object.fromEntries(posts.map((p, i) => [p.id, { views: views[i]! }]));
+    const shuffled = [posts[1]!, ...posts.slice(2, 12), posts[20]!, ...posts.slice(12, 20), posts[0]!];
+    expect(normals(posts, insights, NOW).REELS).toBe(150);
+    expect(normals(shuffled, insights, NOW).REELS).toBe(150);
+    expect(normals([...posts].reverse(), insights, NOW).REELS).toBe(150);
+  });
+});
+
+describe("groupLift with a zero", () => {
+  it("ignores a post with no views", () => {
+    expect(groupLift([0, 2])).toBeCloseTo(2 ** (1 / 3), 12);
+  });
+});
+
+describe("topic trends", () => {
+  // Normal stays 1000: most posts sit at 1000.
+  const spec: [string, number, number][] = [
+    ["#iota", 10, 1000], ["#iota", 40, 1000],
+    ["#alpha", 10, 1953.125], ["#alpha", 40, 1000],
+    ["#beta", 10, 512], ["#beta", 40, 1000],
+    ["#gamma", 30, 2000], ["#gamma", 40, 1000],
+    ["#delta", 5, 1000], ["#delta", 10, 1000],
+    ["#epsilon", 40, 2000], ["#epsilon", 50, 2000],
+    ["#zeta", 10, 2000], ["#zeta", 40, 2000],
+    ["#eta", 10, 1000], ["#eta", 40, 1000], ["#eta", 50, 1000],
+    ["", 3, 6000],
+    ...Array.from({ length: 6 }, (_, i): [string, number, number] => ["", 4 + i, 1000]),
+    ["#alpha", 0.5, 100000], // young: not rated
+  ];
+  const posts = spec.map(([caption, days], i) => post(`t${i}`, days, caption));
+  const insights = Object.fromEntries(spec.map(([, , views], i) => [`t${i}`, { views }]));
+  const report = analyze({ posts, insights, now: NOW });
+  const topic = (key: string) => report.topics.find((t) => t.key === key)!;
+
+  it("names the trend of each topic: last 30 days against before", () => {
+    expect(topic("alpha").trend).toBe("rising"); // change exactly 1.25
+    expect(topic("beta").trend).toBe("falling"); // change exactly 0.8
+    expect(topic("gamma").trend).toBe("rising"); // a post exactly 30 days old is recent
+    expect(topic("delta").trend).toBe("new");
+    expect(topic("epsilon").trend).toBe("steady"); // nothing recent
+    expect(topic("zeta").trend).toBe("steady"); // ×2 both before and after
+  });
+  it("counts only mature posts and knows when the topic was last used", () => {
+    expect(topic("alpha").posts).toBe(2);
+    expect(topic("alpha").lastPostedDaysAgo).toBe(10);
+    expect(topic("delta").lastPostedDaysAgo).toBe(5);
+  });
+  it("orders topics by lift, then by number of posts", () => {
+    expect(report.topics.map((t) => t.key)).toEqual(["epsilon", "zeta", "gamma", "alpha", "eta", "iota", "delta", "beta"]);
+  });
+  it("reports the share of breakouts among rated posts and sorts posts by score", () => {
+    expect(report.breakoutRate).toBeCloseTo(1 / 24, 12);
+    const scores = report.posts.map((p) => p.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+  });
+});
+
+describe("format traits", () => {
+  const trait = (caption: string, group: string) => traitsOf(post("p", 1, caption)).find((t) => t.startsWith(group));
+  it("splits captions at 125 characters", () => {
+    expect(trait("a".repeat(124), "caption:")).toBe("caption:short");
+    expect(trait("a".repeat(125), "caption:")).toBe("caption:long");
+  });
+  it("counts hashtags as none, one to five, six or more", () => {
+    expect(trait("plain", "hashtags:")).toBe("hashtags:0");
+    expect(trait("#a #b #c #d #e", "hashtags:")).toBe("hashtags:1-5");
+    expect(trait("#a #b #c #d #e #f", "hashtags:")).toBe("hashtags:6+");
+  });
+  it("counts Saturday as the weekend", () => {
+    const p = post("p", 0, "x");
+    p.postedAt = new Date("2026-10-24T10:00:00Z"); // Saturday
+    expect(traitsOf(p)).toContain("day:weekend");
+  });
+});
+
+describe("headline", () => {
+  it("keeps 60 characters, cuts longer lines to 57 and an ellipsis, names an empty caption", () => {
+    expect(headline(post("p", 1, "a".repeat(60)))).toBe("a".repeat(60));
+    expect(headline(post("p", 1, "b".repeat(61)))).toBe(`${"b".repeat(57)}…`);
+    expect(headline(post("p", 1, ""))).toBe("(без подписи)");
+  });
+});
+
+describe("hot streak and second life", () => {
+  const fillers = Array.from({ length: 20 }, (_, i) => post(`f${i}`, 3 + i * 0.1));
+  const extra: [string, number, number][] = [
+    ["h14", 14, 3000],
+    ["h3", 3, 5000],
+    ["l60", 60, 5000],
+    ["l59", 59, 6000],
+    ["l70", 70, 4900],
+    ["l80", 80, 7000],
+  ];
+  const posts = [...fillers, ...extra.map(([id, days]) => post(id, days))];
+  const insights = Object.fromEntries([...fillers.map((p) => [p.id, { views: 1000 }]), ...extra.map(([id, , v]) => [id, { views: v }])]);
+  const report = analyze({ posts, insights, now: NOW });
+
+  it("includes a 3× post exactly 14 days old, biggest first", () => {
+    expect(report.hotStreak.map((h) => [h.post.id, h.multiple])).toEqual([
+      ["h3", 5],
+      ["h14", 3],
+    ]);
+  });
+  it("offers breakouts at least 60 days old a second life, biggest first", () => {
+    expect(report.secondLife.map((p) => p.post.id)).toEqual(["l80", "l60"]);
+  });
+  it("puts a young post with a strong pace on the hot streak by its pace", () => {
+    const y = post("y", 0.25);
+    const old = ["a", "b", "c"].map((id) => post(id, 10));
+    const snapshots = old.map((p) => ({ postId: p.id, at: new Date(p.postedAt.getTime() + 12 * HOUR), views: 600 }));
+    const ins = { y: { views: 1200 }, a: { views: 1000 }, b: { views: 1000 }, c: { views: 1000 } };
+    expect(analyze({ posts: [y, ...old], insights: ins, snapshots, now: NOW }).hotStreak.map((h) => [h.post.id, h.multiple])).toEqual([["y", 4]]);
+  });
+});
+
+describe("recommend", () => {
+  const findings = (over: Partial<Findings>): Findings => ({
+    generatedAt: NOW,
+    normals: {},
+    breakoutRate: null,
+    posts: [],
+    topics: [],
+    traits: [],
+    hotStreak: [],
+    secondLife: [],
+    ...over,
+  });
+  const lift = (key: string, value: number, over: Partial<Lift> = {}): Lift => ({
+    key,
+    label: key.toUpperCase(),
+    posts: 2,
+    lift: value,
+    breakouts: 0,
+    trend: "steady",
+    lastPostedDaysAgo: 1,
+    ...over,
+  });
+  const virality = (over: object) => ({ mature: true, insights: {}, drivers: [], ...over }) as unknown as PostVirality;
+
+  it("says nothing without findings", () => {
+    expect(recommend(findings({}), new Map())).toEqual([]);
+  });
+  it("follows up the two hottest posts, naming up to three of their topics", () => {
+    const hot = (id: string, multiple: number): HotPost => ({ post: post(id, 1, `Пост ${id}`), multiple, followUpBy: NOW, topics: ["a", "b", "c", "d"] });
+    const tips = recommend(findings({ hotStreak: [hot("1", 9), hot("2", 4), hot("3", 3)] }), new Map([["a", "A"], ["b", "B"], ["c", "C"], ["d", "D"]]));
+    expect(tips).toHaveLength(2);
+    expect(tips[0]).toContain("«Пост 1» набирает ×9.0 к норме. Выпустите продолжение на ту же тему (A, B, C) до ");
+    expect(tips[1]).toContain("«Пост 2» набирает ×4.0");
+  });
+  it("lists winning topics from ×1.3 and the ones not posted for 21 days or more", () => {
+    const topics = [
+      lift("a", 1.3, { trend: "rising", lastPostedDaysAgo: 30 }),
+      lift("b", 1.29, { trend: "rising" }),
+      lift("c", 2, { lastPostedDaysAgo: 5 }),
+      lift("d", 1.5, { lastPostedDaysAgo: 21 }),
+      lift("e", 1.4, { lastPostedDaysAgo: 20 }),
+      lift("f", 1.35),
+    ];
+    expect(recommend(findings({ topics }), new Map())).toEqual([
+      "Темы, которые у вас работают: A ×1.3 ↑, C ×2.0, D ×1.5, E ×1.4. Держите их в плане.",
+      "«A» даёт ×1.3, но последний пост был 30 дн. назад — пора вернуться к теме.",
+      "«D» даёт ×1.5, но последний пост был 21 дн. назад — пора вернуться к теме.",
+    ]);
+  });
+  it("lists falling topics at ×0.8 or less with three posts or more", () => {
+    const topics = [lift("a", 0.8, { posts: 3 }), lift("b", 0.79, { posts: 2 }), lift("c", 0.81, { posts: 5 }), lift("d", 0.5, { posts: 4 })];
+    expect(recommend(findings({ topics }), new Map())).toEqual(["Проседают: A ×0.8, D ×0.5. Меняйте подачу или снимайте реже."]);
+  });
+  it("compares the best and worst option of a trait group when they differ by 1.3× or more", () => {
+    const traits = [
+      lift("caption:long", 0.65, { label: "Длинная подпись" }),
+      lift("caption:blank", 0.5, { label: "Без подписи" }),
+      lift("surface:REELS", 2, { label: "Рилс" }),
+      lift("surface:FEED", 1.9, { label: "Лента" }),
+      lift("surface:AD", 1, { label: "Реклама" }),
+      lift("hashtags:0", 3, { label: "Без хэштегов" }),
+    ];
+    expect(recommend(findings({ traits }), new Map())).toEqual([
+      "Длинная подпись: ×0.7 против ×0.5 у варианта «без подписи».",
+      "Рилс: ×2.0 против ×1.0 у варианта «реклама».",
+    ]);
+  });
+  it("asks for shares below 1 per 55 likes", () => {
+    const shares = (value: number) => virality({ drivers: [{ signal: "shares", value, vsNormal: 1, points: 0 }] });
+    expect(recommend(findings({ posts: [shares(1 / 55)] }), new Map())).toEqual([]);
+    const tips = recommend(findings({ posts: [shares(0.01), virality({ mature: false, drivers: [{ signal: "shares", value: 0, vsNormal: 1, points: 0 }] })] }), new Map());
+    expect(tips).toHaveLength(1);
+    expect(tips[0]).toMatch(/^Репостов мало: 1\.0 на 100 лайков\./);
+  });
+  it("asks for a stronger opening when more than 45% skip, counting only reels that report it", () => {
+    const skip = (skipRate?: number) => virality({ insights: skipRate === undefined ? {} : { skipRate } });
+    expect(recommend(findings({ posts: [skip(0.45)] }), new Map())).toEqual([]);
+    expect(recommend(findings({ posts: [skip(0.5), skip(0.5), skip()] }), new Map())).toEqual([
+      "Первые 3 секунды теряют 50% зрителей. Начинайте с самого сильного кадра, а не с подводки.",
+    ]);
+  });
+  it("names the age of a second-life post in days", () => {
+    const old = virality({ post: post("o", 62.5, "Старый хит"), multiple: 6, ageHours: 1500 });
+    expect(recommend(findings({ secondLife: [old] }), new Map())).toEqual([
+      "Второй шанс: «Старый хит» (×6.0, 63 дн. назад) — перемонтируйте с новым началом и выложите снова.",
+    ]);
+  });
+});
+
+describe("nicheBrief boundaries", () => {
+  it("puts a topic at exactly ×1 among the working ones and the first weaker one among the others", () => {
+    const t = (label: string, lift: number): Lift => ({ key: label, label, posts: 2, lift, breakouts: 0, trend: "steady", lastPostedDaysAgo: 1 });
+    const brief = nicheBrief({ topics: [t("ровно", 1), t("ниже", 0.99)] } as ViralityReport, "");
+    expect(brief).toContain("Мои темы, которые работают лучше нормы: ровно (×1.0, 2 постов).");
+    expect(brief).toContain("Темы ниже нормы: ниже (×1.0).");
+    expect(brief).not.toContain("О профиле");
   });
 });

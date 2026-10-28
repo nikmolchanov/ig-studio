@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GraphSource, InstagramError } from "../src/instagram/graph.ts";
+import { parseReelInsights } from "../src/instagram/parse.ts";
 
 interface Call {
   method: string;
@@ -378,4 +379,19 @@ describe("GraphSource edges", () => {
 it("names the container when Instagram sends an empty error status", async () => {
   const { graph } = source({ [`GET ${G}/bad`]: () => ({ status_code: "ERROR", status: "" }) });
   await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "bad", () => {})).rejects.toThrow("Container bad: ERROR");
+});
+
+describe("parseReelInsights", () => {
+  it("prefers a total of zero, reads a total without values and ignores other metrics", () => {
+    expect(
+      parseReelInsights({
+        data: [
+          { name: "reels_skip_rate", total_value: { value: 0 }, values: [{ value: 50 }] },
+          { name: "ig_reels_avg_watch_time", total_value: { value: 4000 }, values: [] },
+          { name: "views", values: [{ value: 9 }] },
+          { name: "reels_skip_rate", values: [] },
+        ],
+      }),
+    ).toEqual({ skipRate: 0, avgWatchMs: 4000 });
+  });
 });

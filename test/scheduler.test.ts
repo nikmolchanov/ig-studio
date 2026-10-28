@@ -133,5 +133,6 @@ describe("Store", () => {
       { postId: "q", at: at("2026-10-27T11:00:00Z"), views: 7 },
     ]);
     expect(store.viewSnapshots([])).toEqual([]);
+    expect(store.viewSnapshots(["q"])).toEqual([{ postId: "q", at: at("2026-10-27T11:00:00Z"), views: 7 }]);
   });
 });

@@ -79,3 +79,32 @@ describe("indexTopics", () => {
     expect(index.byPost.get("e")).toEqual(["hallstatt"]);
   });
 });
+
+describe("topic edges", () => {
+  const fill = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `x${i}`, caption: `filler${i}` }));
+  it("labels a topic with its most frequent form, ties broken alphabetically", () => {
+    const forms = ["дрон", "дроны", "дроны", "дроны", "дроном", "дроном"];
+    const index = indexTopics([...forms.map((caption, i) => ({ id: `p${i}`, caption })), ...fill(4)]);
+    expect(index.labels.get(stem("дроны"))).toBe("дроны");
+    const tie = indexTopics([...["дроны", "дроном", "дроном", "дроны"].map((caption, i) => ({ id: `p${i}`, caption })), ...fill(4)]);
+    expect(tie.labels.get(stem("дроны"))).toBe("дроном");
+  });
+  it("merges a term into a bigger one at exactly 60% overlap, the bigger one leading", () => {
+    const captions = [
+      ...["a", "b", "c"].map((id) => ({ id, caption: "glacier fjord" })),
+      ...["d", "e"].map((id) => ({ id, caption: "glacier" })),
+      ...fill(5),
+    ];
+    const index = indexTopics(captions);
+    expect(index.byPost.get("a")).toEqual(["glacier"]);
+    expect(index.labels.get("glacier")).toBe("glacier · fjord");
+    // Same posts, the smaller term seen first: the bigger one still leads.
+    const first = indexTopics(captions.map((c) => ({ ...c, caption: c.caption === "glacier fjord" ? "fjord glacier" : c.caption })));
+    expect(first.labels.get("glacier")).toBe("glacier · fjord");
+    expect([...first.labels.keys()]).not.toContain("fjord");
+  });
+  it("drops the plural s only from words longer than four letters", () => {
+    expect(stem("bars")).toBe("bars");
+    expect(stem("trees")).toBe("tree");
+  });
+});

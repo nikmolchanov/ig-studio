@@ -3,6 +3,7 @@
 // Every number is relative to the creator's own normal:
 // a reel is judged against the same account's typical reel, never against raw view counts.
 import { median, performance } from "./metrics.ts";
+import { THRESHOLDS } from "./playbook.ts";
 import { indexTopics } from "./topics.ts";
 import type { Post, PostInsights, Surface, ViewSnapshot } from "./types.ts";
 
@@ -10,18 +11,18 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 export const MATURE_HOURS = 48;
 export const NORMAL_WINDOW = 20;
-export const BREAKOUT_X = 5;
-export const HOT_X = 3;
+export const BREAKOUT_X = THRESHOLDS.breakoutMultiple;
+export const HOT_X = THRESHOLDS.signalMultiple;
 const HOT_DAYS = 14;
 const RECENT_DAYS = 30;
 const SECOND_LIFE_DAYS = 60;
 const MIN_COMPARABLES = 3;
 /** Pseudo-posts at ×1 added to every group, so one lucky post does not make a topic a winner. */
 const PRIOR_POSTS = 2;
-// Playbook reference points: typical vs strong reels.
-const TYPICAL_SKIP = 0.57;
-const GOOD_SKIP = 0.3;
-const TYPICAL_SHARES_PER_LIKE = 1 / 55;
+// Playbook reference points, kept in playbook.ts.
+const TYPICAL_SKIP = THRESHOLDS.skipTypical;
+const GOOD_SKIP = THRESHOLDS.skipStrong;
+const TYPICAL_SHARES_PER_LIKE = THRESHOLDS.sharesPerLikeTypical;
 
 export type Level = "low" | "medium" | "high" | "very_high";
 export type Signal = "views" | "pace" | "shares" | "saves" | "comments" | "skip";
@@ -158,7 +159,7 @@ function paceOf(post: Post, views: number, age: number, history: History): numbe
   return base ? views / base : null;
 }
 
-function level(score: number): Level {
+export function level(score: number): Level {
   if (score >= 75) return "very_high";
   if (score >= 55) return "high";
   if (score >= 35) return "medium";
@@ -351,7 +352,7 @@ export function headline(post: Post): string {
 const x = (n: number): string => `×${n.toFixed(1)}`;
 const dateRu = (d: Date): string => d.toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
-type Findings = Omit<ViralityReport, "recommendations">;
+export type Findings = Omit<ViralityReport, "recommendations">;
 
 function hotStreakTips(report: Findings, labels: Map<string, string>): string[] {
   return report.hotStreak.slice(0, 2).map((hot) => {
@@ -380,8 +381,9 @@ function loserTips(report: Findings): string[] {
 /** The best and worst option of one trait group, when they differ by 1.3× or more. */
 function traitContrast(options: Lift[]): string[] {
   const best = options[0];
-  const worst = options.at(-1);
-  if (!best || !worst || best === worst || best.lift / worst.lift < 1.3) return [];
+  const worst = options.at(-1)!;
+  // A single option has a ratio of 1, so it never passes.
+  if (!best || best.lift / worst.lift < 1.3) return [];
   return [`${best.label}: ${x(best.lift)} против ${x(worst.lift)} у варианта «${worst.label.toLowerCase()}».`];
 }
 
@@ -397,7 +399,7 @@ function shareTip(mature: PostVirality[]): string[] {
 
 function skipTip(mature: PostVirality[]): string[] {
   const skip = median(mature.flatMap((p) => (p.insights.skipRate === undefined ? [] : [p.insights.skipRate])));
-  if (skip === null || skip <= 0.45) return [];
+  if (skip === null || skip <= THRESHOLDS.skipBroken) return [];
   return [`Первые 3 секунды теряют ${(skip * 100).toFixed(0)}% зрителей. Начинайте с самого сильного кадра, а не с подводки.`];
 }
 
@@ -407,7 +409,7 @@ function secondLifeTips(report: Findings): string[] {
     .map((p) => `Второй шанс: «${headline(p.post)}» (${x(p.multiple!)}, ${Math.round(p.ageHours / 24)} дн. назад) — перемонтируйте с новым началом и выложите снова.`);
 }
 
-function recommend(report: Findings, labels: Map<string, string>): string[] {
+export function recommend(report: Findings, labels: Map<string, string>): string[] {
   const mature = report.posts.filter((p) => p.mature);
   return [
     ...hotStreakTips(report, labels),
