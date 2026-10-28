@@ -764,6 +764,17 @@ async function route() {
   }
 }
 
+const themeSelect = document.getElementById("theme");
+themeSelect.value = document.documentElement.dataset.theme || "light";
+themeSelect.addEventListener("change", () => {
+  document.documentElement.dataset.theme = themeSelect.value;
+  try {
+    localStorage.setItem("ig-theme", themeSelect.value);
+  } catch {
+    // Private mode or blocked storage: the choice lasts until reload.
+  }
+});
+
 window.addEventListener("hashchange", route);
 api("/api/status").then(renderAccount).catch(() => {});
 route();
