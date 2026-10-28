@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -370,5 +370,44 @@ describe("context", () => {
     expect((await ctx.insights(posts))["demo-1"]).toEqual({ reach: 1 });
     clock = new Date(clock.getTime() + 60_000); // exactly ten minutes after the fetch
     expect((await ctx.insights(posts))["demo-1"]).toEqual({ reach: 2 });
+  });
+});
+
+describe("playbook", () => {
+  it("serves the guidelines and says whether the full book is present", async () => {
+    const { app, dir } = setup();
+    const first = (await request(app).get("/api/playbook").expect(200)).body;
+    expect(first.hasFullText).toBe(false);
+    expect(first.playbook.rules).toHaveLength(10);
+    expect(first.thresholds.skipTarget).toBe(0.4);
+    mkdirSync(join(dir, "playbook"));
+    writeFileSync(join(dir, "playbook", "viral-reels-playbook.txt"), "BOOK");
+    expect((await request(app).get("/api/playbook")).body.hasFullText).toBe(true);
+  });
+
+  it("lints an opening line and a caption", async () => {
+    const { app } = setup();
+    const res = await request(app).post("/api/playbook/lint").send({ opening: "Всем привет", caption: "" }).expect(200);
+    expect(res.body.opening.map((i: { code: string }) => i.code)).toContain("greeting");
+    expect(res.body.caption.map((i: { code: string }) => i.code)).toEqual(["blank"]);
+    await request(app).post("/api/playbook/lint").send({ opening: 5 }).expect(400);
+  });
+
+  it("adds the guidelines and the user's book to skill runs unless turned off", async () => {
+    const { app, dir } = setup();
+    mkdirSync(join(dir, "playbook"));
+    writeFileSync(join(dir, "playbook", "viral-reels-playbook.txt"), "FULL BOOK TEXT");
+    await request(app).post("/api/ai/runs").send({ skill: "ig-reel", request: "x" }).expect(200);
+    expect(spawnedArgs.at(-1)![1]).toContain("Guidelines to follow");
+    expect(spawnedArgs.at(-1)![1]).toContain("FULL BOOK TEXT");
+    await request(app).post("/api/ai/runs").send({ skill: "ig-reel", request: "x", usePlaybook: false }).expect(200);
+    expect(spawnedArgs.at(-1)![1]).not.toContain("Guidelines to follow");
+  });
+
+  it("puts a scorecard on every post", async () => {
+    const { app } = setup();
+    const rows = (await request(app).get("/api/posts?limit=5").expect(200)).body;
+    expect(rows[0].scorecard).toHaveProperty("sharesPer100Likes");
+    expect(rows[0].scorecard).toHaveProperty("advice");
   });
 });

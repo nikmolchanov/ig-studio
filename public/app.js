@@ -166,8 +166,27 @@ function multipleTag(m) {
   return h("span", { class: `tag ${m >= 1.5 ? "good" : m < 0.7 ? "bad" : ""}` }, `${m.toFixed(2)}×`);
 }
 
+const ADVICE = {
+  "recut-opening": ["перемонтировать начало", "bad", "Skip выше нормы аккаунта или выше 45%: перепишите первую фразу, начните с пика, текст с первого кадра."],
+  "make-sendable": ["нужен повод переслать", "bad", "Начало держит, но меньше 5 репостов на 100 лайков: кому и зачем это переслать?"],
+  "follow-up-48h": ["продолжение за 48 ч", "good", "Сильный сигнал: выпустите продолжение в течение 24–48 часов."],
+  "remake": ["в список переделок", "", "Кандидат на новую версию через Trial Reels: новое начало, субтитры, монтаж короче."],
+};
+
+/** The playbook's three numbers for a reel and what to do with it. */
+function scorecardCell(card) {
+  if (!card) return "—";
+  const nums = [
+    card.skipRate == null ? null : `skip ${pct(card.skipRate)}`,
+    card.sharesPer100Likes == null ? null : `${card.sharesPer100Likes.toFixed(1)} реп./100 л.`,
+  ].filter(Boolean).join(" · ");
+  return h("div", {},
+    nums ? h("div", { class: "small" }, nums) : null,
+    card.advice.map((a) => h("span", { class: `tag ${ADVICE[a][1]}`, title: ADVICE[a][2] }, ADVICE[a][0])));
+}
+
 function postsTable(rows) {
-  const head = ["", "Публикация", "Дата", "Множитель", "Просмотры", "Охват", "Лайки", "Комм.", "Сохр.", "Репосты", "ER", ""];
+  const head = ["", "Публикация", "Дата", "Множитель", "Просмотры", "Охват", "Лайки", "Комм.", "Сохр.", "Репосты", "ER", "Плейбук", ""];
   return h(
     "div",
     { class: "panel table-wrap" },
@@ -188,6 +207,7 @@ function postsTable(rows) {
           h("td", { class: "num" }, num(r.post.comments)),
           ["saved", "shares"].map((k) => h("td", { class: "num" }, num(r.insights[k]))),
           h("td", { class: "num" }, pct(r.engagement)),
+          h("td", {}, scorecardCell(r.scorecard)),
           h("td", {}, h("button", { class: "small", onclick: () => openStudio("ig-reply", "Подготовь черновики ответов на комментарии под этим постом.", r.post.id) }, "Ответы")),
         ),
       ),
@@ -197,7 +217,7 @@ function postsTable(rows) {
 
 async function postsPage() {
   const rows = await api("/api/posts?limit=50");
-  return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Так ранжируют скиллы instagram-agent."), postsTable(rows));
+  return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Колонка «Плейбук» — скоркарта правил вирусных рилсов: skip rate, репосты на 100 лайков и что делать дальше (наведите на метку)."), postsTable(rows));
 }
 
 const LEVELS = { low: ["низкий", "bad"], medium: ["средний", ""], high: ["высокий", "good"], very_high: ["очень высокий", "good"] };
@@ -311,8 +331,31 @@ async function commentsPage() {
   return container;
 }
 
+/** Live playbook lint of an opening line and a caption, shown under the fields. */
+function lintPanel(opening, caption) {
+  const box = h("div", { class: "small stack" });
+  let timer = null;
+  const show = (title, issues) =>
+    issues.length ? h("div", {}, h("strong", {}, title), issues.map((i) => h("div", { class: "muted" }, `• ${i.message}`))) : null;
+  const run = async () => {
+    const res = await api("/api/playbook/lint", { method: "POST", body: { opening: opening.value, caption: caption.value } }).catch(() => null);
+    if (!res) return;
+    const parts = [show("Первая фраза:", res.opening), show("Подпись:", res.caption)].filter(Boolean);
+    box.replaceChildren(...(parts.length ? parts : [h("span", { class: "ok" }, "По плейбуку всё в порядке.")]));
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 300);
+  };
+  opening.addEventListener("input", schedule);
+  caption.addEventListener("input", schedule);
+  run();
+  return box;
+}
+
 function captionField() {
   const caption = h("textarea", { placeholder: "Подпись (до 2200 символов)", rows: 6, maxlength: 2200 });
+  const opening = h("input", { placeholder: "Первая фраза рилса — что вы скажете и покажете в первую секунду" });
   const preview = h("div", { class: "preview-line small" });
   const update = () => {
     const visible = caption.value.slice(0, 125);
@@ -320,7 +363,7 @@ function captionField() {
   };
   caption.addEventListener("input", update);
   update();
-  return { caption, preview };
+  return { caption, opening, preview, lint: lintPanel(opening, caption) };
 }
 
 async function publishPage() {
@@ -331,7 +374,7 @@ async function publishPage() {
   const imageUrl = h("input", { placeholder: "https://… (публичная ссылка на JPEG)" });
   const imageFile = h("input", { type: "file", accept: "image/jpeg" });
   const items = h("textarea", { rows: 4, placeholder: "По одной публичной ссылке в строке (2–10). Видео — ссылки на .mp4/.mov" });
-  const { caption, preview } = captionField();
+  const { caption, opening, preview, lint } = captionField();
   const dueAt = h("input", { type: "datetime-local" });
   const result = h("div", {});
 
@@ -391,6 +434,7 @@ async function publishPage() {
       h("label", {}, "Формат"), kind, reelBox, imageBox, carouselBox,
       h("div", { class: "row spread" }, h("label", {}, "Подпись"), h("button", { onclick: () => openStudio("ig-caption", caption.value ? `Улучши подпись:\n\n${caption.value}` : "Напиши подпись к моему следующему посту про: ") }, "Написать с ig-caption")),
       caption, preview,
+      h("label", {}, "Первая фраза (для проверки по плейбуку, не публикуется)"), opening, lint,
       h("label", {}, "Когда (пусто — сейчас)"), dueAt,
       h("div", { class: "row" }, h("button", { class: "primary", onclick: submit }, "Опубликовать")),
       result),
@@ -433,6 +477,7 @@ async function studioPage() {
   const request = h("textarea", { rows: 5, placeholder: "Опишите задачу: идея рилса, текст для подписи, вопрос…" });
   request.value = s.request;
   const includeAccount = h("input", { type: "checkbox" });
+  const usePlaybook = h("input", { type: "checkbox", checked: true });
   const postSelect = h("select", {}, h("option", { value: "" }, "— без комментариев поста —"), posts.map((r) => h("option", { value: r.post.id }, `${date(r.post.postedAt)} · ${firstLine(r.post.caption, 50)}`)));
   postSelect.value = s.postId;
   const description = h("p", { class: "muted small" });
@@ -476,7 +521,7 @@ async function studioPage() {
     const done = busy(e.target, "Работаю…");
     conversation.replaceChildren(h("div", { class: "turn-user" }, request.value));
     try {
-      await consume("/api/ai/runs", { skill: s.skill, request: request.value, includeAccount: includeAccount.checked, ...(postSelect.value ? { postId: postSelect.value } : {}) });
+      await consume("/api/ai/runs", { skill: s.skill, request: request.value, includeAccount: includeAccount.checked, usePlaybook: usePlaybook.checked, ...(postSelect.value ? { postId: postSelect.value } : {}) });
     } catch (err) {
       live.replaceChildren(errorBox(err));
     } finally {
@@ -509,7 +554,7 @@ async function studioPage() {
       h("div", { class: "skills" }, skillButtons, h("h2", {}, "История"), history.length ? history : h("p", { class: "muted small" }, "Пока пусто")),
       h("div", { class: "stack" },
         h("div", { class: "panel stack" }, description, request,
-          h("div", { class: "row" }, h("label", { class: "inline" }, includeAccount, "Добавить статистику аккаунта"), h("div", { style: "flex:1;min-width:220px" }, postSelect)),
+          h("div", { class: "row" }, h("label", { class: "inline" }, includeAccount, "Добавить статистику аккаунта"), h("label", { class: "inline" }, usePlaybook, "Применять плейбук"), h("div", { style: "flex:1;min-width:220px" }, postSelect)),
           h("div", { class: "row" }, h("button", { class: "primary", onclick: run }, "Запустить скилл"), h("span", { class: "muted small" }, "Скиллы только пишут черновики. Публикуете вы."))),
         h("div", { class: "panel stack" }, conversation, live, chips, followBox))),
   );
@@ -588,7 +633,54 @@ async function settingsPage() {
 
 // ---------- shell ----------
 
-const PAGES = { overview: overviewPage, posts: postsPage, virality: viralityPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, studio: studioPage, voice: voicePage, settings: settingsPage };
+function listPanel(title, items) {
+  return h("div", { class: "panel" }, h("h2", { style: "margin-top:0" }, title), h("ul", {}, items.map((i) => h("li", {}, i))));
+}
+
+async function playbookPage() {
+  const { playbook: p, thresholds: t, hasFullText } = await api("/api/playbook");
+  const opening = h("input", { placeholder: "Первая фраза рилса" });
+  const caption = h("textarea", { rows: 4, placeholder: "Подпись под рилсом" });
+  return h(
+    "div",
+    {},
+    h("h1", {}, "Плейбук"),
+    h("p", { class: "muted" }, `${p.source.title}. ${p.source.sample}; ${p.source.breakout}.`),
+    h("p", { class: hasFullText ? "ok small" : "muted small" }, hasFullText
+      ? "Полный текст вашей копии книги (data/playbook) передаётся скиллам вместе с правилами."
+      : "Скиллам передаются правила ниже. Чтобы добавить полный текст своей копии, положите его в data/playbook/viral-reels-playbook.txt."),
+    h("div", { class: "panel stack" }, h("h2", { style: "margin-top:0" }, "Проверить перед публикацией"), opening, caption, lintPanel(opening, caption)),
+    h("h2", {}, "Десять правил"),
+    h("div", { class: "grid two" }, p.rules.map((r, i) => h("div", { class: "panel" }, h("strong", {}, `${i + 1}. ${r.title}`), h("p", { class: "small", style: "margin:6px 0 0" }, r.detail)))),
+    h("h2", {}, "Скоркарта рилса"),
+    h("div", { class: "panel small" },
+      h("div", {}, `Skip rate: цель < ${pct(t.skipTarget)}, сильный < ${pct(t.skipStrong)}, типичный ${pct(t.skipTypical)}.`),
+      h("div", {}, `Репосты на 100 лайков: обычно ~${t.sharesTypical}, стоит повторять > ${t.sharesRepeat}, у прорывов ~${t.sharesBreakout}.`),
+      h("div", {}, `× от нормы: ${t.signalMultiple}× — сигнал, ${t.breakoutMultiple}× — прорыв.`),
+      h("div", { class: "muted" }, "Скоркарта считается для каждого поста на странице «Публикации».")),
+    h("h2", {}, "Форматы"),
+    h("div", { class: "panel table-wrap" }, h("table", {}, h("tr", {}, h("th", {}, "Формат"), h("th", { class: "num" }, "× нормы"), h("th", {}, "Как делать")),
+      p.formats.map((f) => h("tr", {}, h("td", {}, f.name), h("td", { class: "num" }, `${f.multiple.toFixed(2)}×`), h("td", {}, f.recipe))))),
+    h("h2", {}, "Типы хуков"),
+    h("div", { class: "panel table-wrap" }, h("table", {}, h("tr", {}, h("th", {}, "Тип"), h("th", {}, "Для чего"), h("th", {}, "Почему работает")),
+      p.hookFamilies.map((f) => h("tr", {}, h("td", {}, f.name), h("td", {}, f.bestFor), h("td", {}, f.why))))),
+    h("div", { class: "grid two", style: "margin-top:12px" },
+      listPanel("Перед публикацией", p.checklist),
+      listPanel("Если рилс застрял — по порядку", p.stall),
+      listPanel("48 часов после хита", p.protocol48h),
+      listPanel("Вторая жизнь: переделки", p.remake),
+      listPanel("Подпись из пяти строк", p.captionTemplate),
+      listPanel("Просьбы, репосты, сохранения", p.asks),
+      listPanel("Темп и пересмотр", p.pace),
+      listPanel("Текст на экране", p.onScreen),
+      listPanel("Регулярность", p.cadence),
+      listPanel("По размеру аккаунта", p.sizes),
+      listPanel("Куда вкладывать силы", p.effort),
+      listPanel("План на 30 дней", p.plan30)),
+  );
+}
+
+const PAGES = { overview: overviewPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");

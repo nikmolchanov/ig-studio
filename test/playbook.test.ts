@@ -5,6 +5,7 @@ import {
   lintCaption,
   lintOpening,
   PLAYBOOK,
+  scorePosts,
   scoreReel,
 } from "../src/domain/playbook.ts";
 
@@ -114,5 +115,28 @@ describe("describePlaybook", () => {
   });
   it("appends the user's own copy of the book when there is one", () => {
     expect(describePlaybook("BOOK TEXT")).toContain("BOOK TEXT");
+  });
+});
+
+describe("scorePosts", () => {
+  const post = (id: string, likes: number) => ({
+    id, caption: "", kind: "VIDEO" as const, surface: "REELS" as const, mediaUrl: null, thumbnailUrl: null,
+    permalink: "", postedAt: new Date(0), likes, comments: 0,
+  });
+
+  it("scores every reel against the account's median views and median skip rate", () => {
+    const cards = scorePosts([
+      { post: post("a", 100), insights: { views: 1000, shares: 2, skipRate: 0.5 } },
+      { post: post("b", 100), insights: { views: 2000, shares: 10, skipRate: 0.4 } },
+      { post: post("c", 100), insights: { views: 6000, shares: 3, skipRate: 0.6 } },
+    ]);
+    expect(cards.b).toMatchObject({ timesNormal: 1, sharesPer100Likes: 10, skipRate: 0.4, signal: "normal" });
+    expect(cards.c).toMatchObject({ timesNormal: 3, signal: "signal" });
+    expect(cards.c!.advice).toContain("recut-opening"); // 60% is above the account's 50% normal
+  });
+
+  it("works without views or skip rates", () => {
+    const cards = scorePosts([{ post: post("a", 10), insights: {} }]);
+    expect(cards.a).toMatchObject({ timesNormal: null, skipRate: null, sharesPer100Likes: null, advice: [] });
   });
 });

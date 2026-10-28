@@ -1,5 +1,7 @@
 // Guidelines from a 2026 study of what made reels break out, restated in our own words.
 // Numbers are the book's findings; the user's own copy of the book can be added for the full text.
+import { median } from "./metrics.ts";
+import type { Post, PostInsights } from "./types.ts";
 
 export interface Rule {
   id: string;
@@ -21,11 +23,14 @@ export interface HookFamily {
 
 /** Scorecard thresholds. Skip rate is a share 0..1; shares are per 100 likes. */
 export const THRESHOLDS = {
+  skipTypical: 0.57,
   skipTarget: 0.4,
   skipStrong: 0.3,
   skipRemake: 0.35,
   skipBroken: 0.45,
   sharesTypical: 2,
+  /** The book's "1 share per 55 likes" for a typical reel, as shares per like. */
+  sharesPerLikeTypical: 1 / 55,
   sharesLow: 5,
   sharesRepeat: 8,
   sharesBreakout: 12,
@@ -255,6 +260,23 @@ export function scoreReel(reel: ReelNumbers, medianViews: number | null, normalS
     signal: signalOf(timesNormal),
     advice: ADVICE.filter(([, applies]) => applies({ skip: reel.skipRate, normalSkip, shares, timesNormal })).map(([a]) => a),
   };
+}
+
+function present(values: (number | undefined)[]): number[] {
+  return values.filter((v): v is number => v !== undefined);
+}
+
+/** Scorecards for an account's posts, each judged against the account's median views and skip rate. */
+export function scorePosts(rows: { post: Post; insights: PostInsights }[]): Record<string, Scorecard> {
+  const medianViews = median(present(rows.map((r) => r.insights.views)));
+  const normalSkip = median(present(rows.map((r) => r.insights.skipRate)));
+  const numbers = (r: { post: Post; insights: PostInsights }): ReelNumbers => ({
+    views: r.insights.views ?? null,
+    likes: r.post.likes,
+    shares: r.insights.shares ?? null,
+    skipRate: r.insights.skipRate ?? null,
+  });
+  return Object.fromEntries(rows.map((r) => [r.post.id, scoreReel(numbers(r), medianViews, normalSkip)]));
 }
 
 export interface LintIssue {

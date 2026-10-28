@@ -7,6 +7,7 @@ import { z, ZodError } from "zod";
 import { describeAccount, describeComments } from "../ai/prompt.ts";
 import type { StreamEvent } from "../ai/stream.ts";
 import { bestTimes, rankPosts } from "../domain/metrics.ts";
+import { lintCaption, lintOpening, PLAYBOOK, scorePosts, THRESHOLDS } from "../domain/playbook.ts";
 import { analyze, nicheBrief } from "../domain/virality.ts";
 import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
 import { InstagramError } from "../instagram/graph.ts";
@@ -42,8 +43,11 @@ const runSchema = z.object({
   skill: z.enum(SKILL_IDS),
   request: z.string().trim().min(1),
   includeAccount: z.boolean().default(false),
+  usePlaybook: z.boolean().default(true),
   postId: z.string().optional(),
 });
+
+const lintSchema = z.object({ opening: z.string().default(""), caption: z.string().default("") });
 
 class BadRequest extends Error {}
 
@@ -183,7 +187,17 @@ export function createApp(ctx: Context): express.Express {
     const posts = await ctx.source().posts(limit);
     const byDate = new Map(posts.map((p, i) => [p.id, i]));
     const ranked = rankPosts(posts, await ctx.insights(posts));
-    res.json(ranked.map((r, rank) => ({ ...r, rank: rank + 1 })).sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!));
+    const cards = scorePosts(ranked);
+    res.json(ranked.map((r, rank) => ({ ...r, rank: rank + 1, scorecard: cards[r.post.id] })).sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!));
+  });
+
+  app.get("/api/playbook", (_req, res) => {
+    res.json({ playbook: PLAYBOOK, thresholds: THRESHOLDS, hasFullText: ctx.playbook().hasFullText });
+  });
+
+  app.post("/api/playbook/lint", (req, res) => {
+    const { opening, caption } = lintSchema.parse(req.body);
+    res.json({ opening: opening.trim() ? lintOpening(opening) : [], caption: lintCaption(caption) });
   });
 
   app.get("/api/virality", async (_req, res) => {
@@ -252,7 +266,8 @@ export function createApp(ctx: Context): express.Express {
     const body = runSchema.parse(req.body);
     const parts = [body.includeAccount ? await accountContext(ctx) : "", body.postId ? await commentsContext(ctx, body.postId) : ""];
     const send = openStream(res);
-    const run = await ctx.runner().start(body.skill, body.request, parts.filter(Boolean).join("\n\n"), (e: StreamEvent) => send(e.type, e));
+    const guidelines = body.usePlaybook ? ctx.playbook().text : "";
+    const run = await ctx.runner().start(body.skill, body.request, parts.filter(Boolean).join("\n\n"), (e: StreamEvent) => send(e.type, e), guidelines);
     send("done", run);
     res.end();
   });

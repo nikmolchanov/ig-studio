@@ -1,7 +1,8 @@
 // Wires the app's parts together. Settings changes take effect on the next request.
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SkillRunner, type Spawn } from "../ai/runner.ts";
+import { describePlaybook } from "../domain/playbook.ts";
 import type { Post, PostInsights } from "../domain/types.ts";
 import { DemoSource } from "../instagram/demo.ts";
 import { GraphSource } from "../instagram/graph.ts";
@@ -46,6 +47,8 @@ export interface Context {
   refreshTokenIfOld(): Promise<boolean>;
   /** At most hourly, and only for a live account: records the views of posts younger than a week. Returns how many. */
   recordViews(): Promise<number>;
+  /** The playbook guidelines, with the user's copy of the book appended when data/playbook has it. */
+  playbook(): { text: string; hasFullText: boolean };
 }
 
 function settingReader(store: Store, config: Config): (key: SettingKey) => string {
@@ -101,6 +104,13 @@ function viewRecorder(store: Store, source: () => InstagramSource, load: (posts:
   };
 }
 
+/** Read on every call, so a book dropped into data/playbook is used without a restart. */
+function readPlaybook(dataDir: string): { text: string; hasFullText: boolean } {
+  const book = join(dataDir, "playbook", "viral-reels-playbook.txt");
+  const full = existsSync(book) ? readFileSync(book, "utf8") : null;
+  return { text: describePlaybook(full), hasFullText: full !== null };
+}
+
 export function createContext(config: Config): Context {
   const store = new Store(config.dbPath);
   const uploadsDir = join(config.dataDir, "uploads");
@@ -137,6 +147,7 @@ export function createContext(config: Config): Context {
       }),
     insights: cache.load,
     recordViews: viewRecorder(store, source, cache.load, now),
+    playbook: () => readPlaybook(config.dataDir),
     setting,
     storeToken,
     async refreshTokenIfOld() {
