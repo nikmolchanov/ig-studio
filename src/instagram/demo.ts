@@ -62,6 +62,8 @@ export class DemoSource implements InstagramSource {
         postedAt: day,
         likes: Math.round(reach * (0.03 + rand() * 0.05)),
         comments: Math.round(reach * 0.004 * rand()) + 2,
+        // Every fifth reel is a trial reel that followers have not seen.
+        ...(reel ? { sharedToFeed: i % 5 !== 1 } : {}),
       } satisfies Post;
     });
   }

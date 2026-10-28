@@ -423,3 +423,14 @@ describe("trial reels", () => {
     expect(new URLSearchParams(calls[0]!.body!).get("trial_params")).toBeNull();
   });
 });
+
+it("reads whether a reel was shared to followers' feed", async () => {
+  const reel = (id: string, shared?: boolean) => ({
+    id, media_type: "VIDEO", media_product_type: "REELS", permalink: `https://i/${id}`, timestamp: "2026-10-01T10:00:00+0000",
+    ...(shared === undefined ? {} : { is_shared_to_feed: shared }),
+  });
+  const { graph, calls } = source({ [`GET ${G}/me/media`]: () => ({ data: [reel("t", false), reel("g", true), reel("f")] }) });
+  const posts = await graph.posts(3);
+  expect(posts.map((p) => p.sharedToFeed)).toEqual([false, true, undefined]);
+  expect(calls[0]!.url.searchParams.get("fields")).toContain("is_shared_to_feed");
+});

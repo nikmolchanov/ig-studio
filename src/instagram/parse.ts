@@ -42,6 +42,7 @@ const postSchema = z.object({
   timestamp: z.string(),
   like_count: z.number().default(0),
   comments_count: z.number().default(0),
+  is_shared_to_feed: z.boolean().optional(),
 });
 
 const pageSchema = z.object({
@@ -67,6 +68,7 @@ export function parsePost(raw: unknown): Post {
     postedAt: new Date(p.timestamp),
     likes: p.like_count,
     comments: p.comments_count,
+    sharedToFeed: p.is_shared_to_feed,
   };
 }
 

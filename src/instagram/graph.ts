@@ -23,7 +23,7 @@ const HOST = "https://graph.instagram.com";
 const PROFILE_FIELDS =
   "user_id,username,name,account_type,profile_picture_url,biography,website,followers_count,follows_count,media_count";
 const POST_FIELDS =
-  "id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count";
+  "id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count,is_shared_to_feed";
 const COMMENT_FIELDS = "id,text,username,timestamp,like_count,hidden,replies{id,text,username,timestamp}";
 const FULL_METRICS = "reach,views,saved,shares,total_interactions";
 const SAFE_METRICS = "reach,saved,total_interactions";

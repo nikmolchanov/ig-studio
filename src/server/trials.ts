@@ -2,12 +2,14 @@
 import type express from "express";
 import { z } from "zod";
 import { moveInQueue, nextFreeSlots, repack, type SlotPlan } from "../domain/slots.ts";
+import { accountTrials, publishedMediaIds, type AccountTrial } from "../domain/trials.ts";
 import type { ScheduledPost } from "../domain/types.ts";
 import type { Context } from "./context.ts";
 import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
 
 const DEFAULT_SLOTS: SlotPlan = { times: ["16:00", "17:00"], timeZone: "UTC" };
 const HISTORY = 50;
+const ACCOUNT_POSTS = 50;
 
 const slotsSchema = z.object({
   times: z
@@ -45,12 +47,19 @@ function historyOf(ctx: Context): ScheduledPost[] {
     .slice(0, HISTORY);
 }
 
+/** Trial reels on the account: ours by media id, and any reel Instagram kept out of followers' feed. */
+async function trialsOnAccount(ctx: Context, history: ScheduledPost[]): Promise<AccountTrial[]> {
+  const posts = await ctx.source().posts(ACCOUNT_POSTS);
+  return accountTrials(posts, await ctx.insights(posts), publishedMediaIds(history));
+}
+
 export function registerTrialRoutes(app: express.Express, ctx: Context): void {
   const queueItems = () => queueOf(ctx).map((p) => ({ id: p.id, dueAt: p.dueAt }));
   const apply = (updates: { id: number; dueAt: Date }[]) => updates.forEach((u) => ctx.scheduler.reschedule(u.id, u.dueAt));
 
-  app.get("/api/trials", (_req, res) => {
-    res.json({ slots: slotPlan(ctx), queue: queueOf(ctx), history: historyOf(ctx) });
+  app.get("/api/trials", async (_req, res) => {
+    const history = historyOf(ctx);
+    res.json({ slots: slotPlan(ctx), queue: queueOf(ctx), history, accountTrials: await trialsOnAccount(ctx, history) });
   });
 
   app.put("/api/trials/slots", (req, res) => {

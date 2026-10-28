@@ -27,6 +27,11 @@ export interface Post {
   postedAt: Date;
   likes: number;
   comments: number;
+  /**
+   * Whether a reel reached followers' feed. False for a trial reel that has not been shown
+   * to followers; absent when Instagram did not say (feed posts, demo data).
+   */
+  sharedToFeed?: boolean;
 }
 
 /** Per-post metrics from the insights endpoint. A metric Instagram did not return is absent. */

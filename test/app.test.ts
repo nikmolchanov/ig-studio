@@ -464,6 +464,7 @@ describe("trial reel queue", () => {
       slots: { times: ["16:00", "17:00"], timeZone: "UTC" },
       queue: [],
       history: [],
+      accountTrials: expect.any(Array),
     });
   });
 
@@ -524,6 +525,17 @@ describe("trial reel queue", () => {
     const body = (await request(app).get("/api/trials")).body;
     expect(body.queue).toEqual([]);
     expect(body.history.map((h: { request: { caption: string }; state: { status: string } }) => [h.request.caption, h.state.status])).toEqual([["A", "published"]]);
+  });
+
+  it("lists the account's trial reels, newest first, with their numbers and links", async () => {
+    const { app } = setup();
+    const { accountTrials } = (await request(app).get("/api/trials").expect(200)).body;
+    expect(accountTrials.length).toBeGreaterThan(0);
+    expect(accountTrials.every((t: { status: string; ours: boolean; post: { permalink: string; surface: string; sharedToFeed: boolean } }) =>
+      t.status === "trial" && !t.ours && t.post.surface === "REELS" && t.post.sharedToFeed === false && t.post.permalink.startsWith("https://"))).toBe(true);
+    const dates = accountTrials.map((t: { post: { postedAt: string } }) => t.post.postedAt);
+    expect(dates).toEqual([...dates].sort().reverse());
+    expect(accountTrials[0].insights.reach).toBeGreaterThan(0);
   });
 
   it("keeps ordinary posts out of the trial queue and history", async () => {

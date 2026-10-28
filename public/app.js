@@ -909,10 +909,29 @@ function historyTable(history, refresh) {
       h("td", {}, p.state.status === "failed" ? h("button", { onclick: async () => { await api(`/api/schedule/${p.id}/retry`, { method: "POST" }).catch((e) => alert(e.message)); await refresh(); } }, "Повторить") : null)))));
 }
 
+const TRIAL_STATUS = { trial: ["только незнакомцы", ""], graduated: ["показан подписчикам", "good"] };
+
+/** Trial reels on the account, including ones posted by other tools or by hand, with how each is doing. */
+function accountTrialsTable(rows) {
+  if (!rows.length) return h("p", { class: "muted" }, "Пробных рилсов в последних 50 публикациях нет.");
+  const per100 = (r) => (r.insights.shares == null || !r.post.likes ? "—" : (r.insights.shares / r.post.likes * 100).toFixed(1));
+  return h("div", { class: "panel table-wrap" }, h("table", {},
+    h("tr", {}, ["Рилс", "Дата", "Просмотры", "Охват", "Skip", "Реп./100 л.", "К норме", "Статус"].map((t, i) => h("th", { class: i > 1 && i < 7 ? "num" : "" }, t))),
+    rows.map((r) => h("tr", {},
+      h("td", {}, h("a", { href: r.post.permalink, target: "_blank", rel: "noreferrer" }, firstLine(r.post.caption, 50)), h("div", { class: "muted small" }, r.ours ? "из IG Studio" : "другой сервис или вручную")),
+      h("td", {}, date(r.post.postedAt)),
+      h("td", { class: "num" }, num(r.insights.views)),
+      h("td", { class: "num" }, num(r.insights.reach)),
+      h("td", { class: "num" }, pct(r.insights.skipRate)),
+      h("td", { class: "num" }, per100(r)),
+      h("td", { class: "num" }, multipleTag(r.multiple)),
+      h("td", {}, h("span", { class: `tag ${TRIAL_STATUS[r.status][1]}` }, TRIAL_STATUS[r.status][0]))))));
+}
+
 async function trialsPage() {
   const container = h("div", {});
   const render = async () => {
-    const { slots, queue, history } = await api("/api/trials");
+    const { slots, queue, history, accountTrials } = await api("/api/trials");
     const repack = async () => {
       await api("/api/trials/repack", { method: "POST" }).catch((e) => alert(e.message));
       await render();
@@ -924,8 +943,10 @@ async function trialsPage() {
       h("div", { style: "margin-top:12px" }, addBatchPanel(render)),
       h("div", { class: "row spread" }, h("h2", {}, `Очередь (${queue.length})`), queue.length > 1 ? h("button", { onclick: repack, title: "Сдвинуть очередь в ближайшие слоты без пропусков" }, "Уплотнить") : null),
       queueTable(queue, render),
-      h("h2", {}, "Опубликованные"),
-      h("p", { class: "muted small" }, "Статус пробного рилса и выпуск к подписчикам Instagram через API не отдаёт — смотрите и решайте в приложении Instagram."),
+      h("h2", {}, "Пробные рилсы в аккаунте"),
+      h("p", { class: "muted small" }, "Все пробные рилсы из последних 50 публикаций — и из IG Studio, и из других сервисов. «Только незнакомцы» — Instagram ещё не показал рилс подписчикам. Выпустить к подписчикам можно в приложении Instagram: откройте рилс → «Поделиться с подписчиками»; через API Instagram этого не позволяет. Хорошие кандидаты — от 3× к норме и skip ниже 35%."),
+      accountTrialsTable(accountTrials),
+      h("h2", {}, "Опубликованные из очереди"),
       historyTable(history, render),
     );
   };
