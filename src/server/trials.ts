@@ -3,7 +3,7 @@ import type express from "express";
 import { z } from "zod";
 import { moveInQueue, nextFreeSlots, repack, type SlotPlan } from "../domain/slots.ts";
 import { accountTrials, publishedMediaIds, type AccountTrial } from "../domain/trials.ts";
-import type { ScheduledPost } from "../domain/types.ts";
+import type { ScheduledPost, TrialGraduation } from "../domain/types.ts";
 import type { Context } from "./context.ts";
 import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
 
@@ -53,6 +53,17 @@ async function trialsOnAccount(ctx: Context, history: ScheduledPost[]): Promise<
   return accountTrials(posts, await ctx.insights(posts), publishedMediaIds(history));
 }
 
+/** Puts trial reels into the next free slots after the queue; returns their schedule ids. */
+export function scheduleTrials(ctx: Context, items: { videoFile: string; caption: string }[], graduation: TrialGraduation): number[] {
+  const queued = queueOf(ctx).map((p) => p.dueAt);
+  const last = Math.max(ctx.now().getTime(), ...queued.map((d) => d.getTime()));
+  const slots = nextFreeSlots(slotPlan(ctx), new Date(last), queued, items.length);
+  if (slots.length < items.length) throw new BadRequest("Не заданы слоты публикации");
+  return items.map((item, i) =>
+    ctx.scheduler.schedule({ kind: "reel", videoFile: item.videoFile, caption: item.caption, shareToFeed: false, trial: graduation }, slots[i]!),
+  );
+}
+
 export function registerTrialRoutes(app: express.Express, ctx: Context): void {
   const queueItems = () => queueOf(ctx).map((p) => ({ id: p.id, dueAt: p.dueAt }));
   const apply = (updates: { id: number; dueAt: Date }[]) => updates.forEach((u) => ctx.scheduler.reschedule(u.id, u.dueAt));
@@ -70,15 +81,8 @@ export function registerTrialRoutes(app: express.Express, ctx: Context): void {
 
   app.post("/api/trials", (req, res) => {
     const { graduation, items } = batchSchema.parse(req.body);
-    const files = items.map((item) => uploadedFile(ctx, item.videoFile));
-    const queued = queueItems();
-    const last = Math.max(ctx.now().getTime(), ...queued.map((q) => q.dueAt.getTime()));
-    const slots = nextFreeSlots(slotPlan(ctx), new Date(last), queued.map((q) => q.dueAt), items.length);
-    if (slots.length < items.length) throw new BadRequest("Не заданы слоты публикации");
-    const ids = items.map((item, i) =>
-      ctx.scheduler.schedule({ kind: "reel", videoFile: files[i]!, caption: item.caption, shareToFeed: false, trial: graduation }, slots[i]!),
-    );
-    res.json({ ok: true, ids });
+    const files = items.map((item) => ({ videoFile: uploadedFile(ctx, item.videoFile), caption: item.caption }));
+    res.json({ ok: true, ids: scheduleTrials(ctx, files, graduation) });
   });
 
   app.post("/api/trials/repack", (_req, res) => {

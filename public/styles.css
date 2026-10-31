@@ -288,3 +288,16 @@ button.outline-item { display: grid; grid-template-columns: 16px 1fr auto; gap: 
 .warn-text { color: #9a6a12; }
 :root[data-theme="dark"] .warn-text { color: #e0a65a; }
 .output:empty { min-height: 0; }
+/* Trial variants and Reels AI */
+.kinds { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.kinds label { margin: 0; }
+.variants, .reels-ai-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.variant { display: grid; gap: 10px; align-content: start; }
+.variant video { width: 100%; aspect-ratio: 9 / 16; max-height: 420px; object-fit: contain; background: #000; border-radius: 14px; }
+.variant-placeholder { aspect-ratio: 9 / 16; max-height: 420px; display: grid; place-items: center; background: var(--field); border-radius: 14px; }
+.reel-ai { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: start; }
+.reel-ai:not(:has(.reel-cover)) { grid-template-columns: 1fr; }
+.reel-cover { width: 72px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; background: var(--line); }
+.reel-ai p { margin: 0; }
+.summary3 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.reels-ai-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }

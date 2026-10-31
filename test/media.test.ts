@@ -1,0 +1,107 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { Media, parseProbe, type MediaTools } from "../src/media/media.ts";
+import type { Exec } from "../src/media/exec.ts";
+
+function fakeExec(answers: Record<string, string> = {}) {
+  const calls: [string, string[]][] = [];
+  const exec: Exec = async (bin, args) => {
+    calls.push([bin, args]);
+    // The text tool and swiftc leave files behind, as the real ones do.
+    if (bin.endsWith("swiftc")) writeFileSync(args[args.indexOf("-o") + 1]!, "bin");
+    return { stdout: answers[bin] ?? "", stderr: "" };
+  };
+  return { exec, calls };
+}
+
+function tools(dir: string, over: Partial<MediaTools> = {}): MediaTools {
+  return {
+    ffmpeg: "ffmpeg",
+    ffprobe: "ffprobe",
+    swiftc: "/usr/bin/swiftc",
+    textSource: "tools/render-text.swift",
+    textBinary: join(dir, "tools", "render-text"),
+    whisperPython: "/venv/python",
+    whisperModel: "/models/base.bin",
+    transcribeScript: "scripts/transcribe.py",
+    ...over,
+  };
+}
+
+const PROBE = JSON.stringify({
+  streams: [{ codec_type: "video", width: 1080, height: 1920 }, { codec_type: "audio" }],
+  format: { duration: "21.5" },
+});
+
+describe("parseProbe", () => {
+  it("reads size, length and whether there is sound", () => {
+    expect(parseProbe(PROBE)).toEqual({ duration: 21.5, width: 1080, height: 1920, hasAudio: true });
+    expect(parseProbe(JSON.stringify({ streams: [{ codec_type: "video", width: 3840, height: 2160 }], format: { duration: "9" } }))).toEqual({ duration: 9, width: 3840, height: 2160, hasAudio: false });
+  });
+  it("rejects a file without video", () => {
+    expect(() => parseProbe(JSON.stringify({ streams: [{ codec_type: "audio" }], format: { duration: "3" } }))).toThrow("нет видео");
+  });
+});
+
+describe("Media", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ig-media-"));
+
+  it("probes with ffprobe", async () => {
+    const { exec, calls } = fakeExec({ ffprobe: PROBE });
+    expect(await new Media(tools(dir), exec, fetch).probe("in.mp4")).toMatchObject({ duration: 21.5 });
+    expect(calls).toEqual([["ffprobe", ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", "in.mp4"]]]);
+  });
+
+  it("takes one small frame per moment", async () => {
+    const { exec, calls } = fakeExec();
+    const frames = await new Media(tools(dir), exec, fetch).frames("in.mp4", [0, 1.5], dir);
+    expect(frames).toEqual([{ file: "f00.jpg", at: 0 }, { file: "f01.jpg", at: 1.5 }]);
+    expect(calls[1]).toEqual(["ffmpeg", ["-y", "-ss", "1.5", "-i", "in.mp4", "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "4", join(dir, "f01.jpg")]]);
+  });
+
+  it("transcribes through a 16 kHz WAV, and reports no speech tool as null", async () => {
+    const logs = "[2026-10-31 22:03:14,233] {model.py:221} INFO - Initializing the model ...\n[2026-10-31 22:03:14,853] {model.py:130} INFO - Transcribing ...\n";
+    const { exec, calls } = fakeExec({ "/venv/python": `${logs}[{"start": 0, "end": 1.2, "text": " Привет"}]\n` });
+    expect(await new Media(tools(dir), exec, fetch).transcribe("in.mp4", dir)).toEqual([{ start: 0, end: 1.2, text: " Привет" }]);
+    expect(calls).toEqual([
+      ["ffmpeg", ["-y", "-i", "in.mp4", "-vn", "-ar", "16000", "-ac", "1", join(dir, "speech.wav")]],
+      ["/venv/python", ["-I", "scripts/transcribe.py", "/models/base.bin", join(dir, "speech.wav")]],
+    ]);
+    const none = new Media(tools(dir, { whisperPython: null }), fakeExec().exec, fetch);
+    expect(none.canTranscribe).toBe(false);
+    expect(await none.transcribe("in.mp4", dir)).toBeNull();
+    expect(new Media(tools(dir, { whisperModel: null }), fakeExec().exec, fetch).canTranscribe).toBe(false);
+  });
+
+  it("compiles the text tool once, then renders text images with it", async () => {
+    const own = mkdtempSync(join(tmpdir(), "ig-text-"));
+    const { exec, calls } = fakeExec();
+    const media = new Media(tools(own, { textBinary: join(own, "data", "tools", "render-text") }), exec, fetch);
+    await media.textImage("Привет", "title", join(own, "t0.png"), 1080);
+    await media.textImage("Пока", "caption", join(own, "t1.png"), 720);
+    expect(calls).toEqual([
+      ["/usr/bin/swiftc", ["-O", "tools/render-text.swift", "-o", join(own, "data", "tools", "render-text")]],
+      [join(own, "data", "tools", "render-text"), [join(own, "t0.png"), "1080", "78", "title", "Привет"]],
+      // The image is as wide as the video, with the font scaled to match.
+      [join(own, "data", "tools", "render-text"), [join(own, "t1.png"), "720", "39", "caption", "Пока"]],
+    ]);
+    expect(existsSync(join(own, "data", "tools", "render-text"))).toBe(true);
+  });
+
+  it("renders with ffmpeg", async () => {
+    const { exec, calls } = fakeExec();
+    await new Media(tools(dir), exec, fetch).render(["-y", "-i", "a", "b"]);
+    expect(calls).toEqual([["ffmpeg", ["-y", "-i", "a", "b"]]]);
+  });
+
+  it("downloads a file, and says so when the server refuses", async () => {
+    const ok = (async () => new Response("video-bytes")) as typeof fetch;
+    const file = join(dir, "dl.mp4");
+    await new Media(tools(dir), fakeExec().exec, ok).download("https://cdn/x.mp4", file);
+    expect(readFileSync(file, "utf8")).toBe("video-bytes");
+    const gone = (async () => new Response("", { status: 403 })) as typeof fetch;
+    await expect(new Media(tools(dir), fakeExec().exec, gone).download("https://cdn/x.mp4", file)).rejects.toThrow("HTTP 403");
+  });
+});

@@ -41,3 +41,9 @@
 | **Takeaway** | A sentence on where an audience pulls away from the follower base: most engaged age band, reached-but-cold band, new band, gender gap, top city. |
 | **Voice field** | One answer voice.md asks for: a `- **Label:** value` line, a numbered item at the margin, or a section's run of plain bullets. Empty or a hint in parentheses ("(заполните)") counts as not filled. |
 | **Usual run time** | The median duration of a skill's past single-answer runs here (else a rough guess per skill); the studio's progress percent is elapsed time against it, capped below 100% until the answer arrives. |
+| **Variant** | A trial version of a reel already posted: hook, pacing, audio, subtitle or reshare. Made locally, then queued as a trial reel with the source's caption. |
+| **Source video** | The reel's own file: uploaded by the user to data/sources, or downloaded once from `media_url` (Instagram omits it for reels with library music). |
+| **Hook variant** | The three seconds Claude picks from one frame per second, moved to the front; the sound keeps running from the start. |
+| **Reshare** | The reel shrunk onto a blurred, darkened copy of itself on a 1080×1920 canvas, so Instagram does not see a duplicate. |
+| **Text image** | A transparent PNG of one subtitle or title line, drawn by tools/render-text.swift as wide as the video; ffmpeg overlays it between its start and end. |
+| **Reels AI** | Claude's look at frames of the top, middle and bottom three reels of 90 days by views, then a comparison of the groups; analyses kept a week. |

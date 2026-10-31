@@ -2,11 +2,15 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SkillRunner, type Spawn } from "../ai/runner.ts";
+import { askWithFiles } from "../ai/vision.ts";
 import { describePlaybook } from "../domain/playbook.ts";
 import type { Post, PostInsights } from "../domain/types.ts";
 import { DemoSource } from "../instagram/demo.ts";
 import { GraphSource } from "../instagram/graph.ts";
 import type { InstagramSource } from "../instagram/source.ts";
+import { exec as runTool, type Exec } from "../media/exec.ts";
+import { Media, type MediaTools } from "../media/media.ts";
+import { mediaTools } from "../media/tools.ts";
 import { Scheduler } from "../store/scheduler.ts";
 import { Store } from "../store/store.ts";
 
@@ -19,6 +23,8 @@ export interface Config {
   now?: () => Date;
   spawn?: Spawn;
   fetch?: typeof fetch;
+  exec?: Exec;
+  tools?: Partial<MediaTools>;
 }
 
 export const DEFAULTS = { apiVersion: "v23.0", language: "Russian", redirectUri: "https://localhost/ig-studio/callback" } as const;
@@ -49,6 +55,9 @@ export interface Context {
   recordViews(): Promise<number>;
   /** The playbook guidelines, with the user's copy of the book appended when data/playbook has it. */
   playbook(): { text: string; hasFullText: boolean };
+  media: Media;
+  /** Asks the local claude CLI a one-shot question; it may read the files in `cwd` (frames). */
+  ask(prompt: string, cwd: string): Promise<string>;
 }
 
 function settingReader(store: Store, config: Config): (key: SettingKey) => string {
@@ -111,6 +120,11 @@ function readPlaybook(dataDir: string): { text: string; hasFullText: boolean } {
   return { text: describePlaybook(full), hasFullText: full !== null };
 }
 
+/** Real tools unless the config brings its own (tests do). */
+function mediaFor(config: Config): Media {
+  return new Media(mediaTools(config.dataDir, config.tools), config.exec ?? runTool, config.fetch ?? globalThis.fetch);
+}
+
 export function createContext(config: Config): Context {
   const store = new Store(config.dbPath);
   const uploadsDir = join(config.dataDir, "uploads");
@@ -148,6 +162,8 @@ export function createContext(config: Config): Context {
     insights: cache.load,
     recordViews: viewRecorder(store, source, cache.load, now),
     playbook: () => readPlaybook(config.dataDir),
+    media: mediaFor(config),
+    ask: (prompt, cwd) => askWithFiles({ claudeBin: setting("claudeBin"), cwd, prompt, spawn: config.spawn }),
     setting,
     storeToken,
     async refreshTokenIfOld() {

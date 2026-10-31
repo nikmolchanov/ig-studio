@@ -2,6 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { DailyValue, PublishRequest, ScheduledPost, ScheduleState, ViewSnapshot } from "../domain/types.ts";
+import type { VariantKind } from "../domain/variants.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -33,6 +34,20 @@ CREATE TABLE IF NOT EXISTS ai_runs (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS variants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  source_caption TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('hook', 'pacing', 'audio', 'subtitle', 'reshare')),
+  audio TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'rendering', 'ready', 'failed', 'queued')),
+  file TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  scheduled_id INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reel_analyses (media_id TEXT PRIMARY KEY, analysis TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
 const UPSERT_VIEWS =
@@ -113,6 +128,58 @@ function toRun(row: RunRow): AiRun {
     updatedAt: new Date(row.updated_at),
   };
 }
+
+export type VariantStatus = "pending" | "rendering" | "ready" | "failed" | "queued";
+
+/** A trial variant of an old reel: made in the background, then put in the trial queue by the user. */
+export interface Variant {
+  id: number;
+  sourceId: string;
+  sourceCaption: string;
+  kind: VariantKind;
+  /** audio variants: the track's file name in the audio library. */
+  audio: string | null;
+  status: VariantStatus;
+  /** The rendered file's name in the uploads folder. */
+  file: string | null;
+  note: string;
+  error: string | null;
+  scheduledId: number | null;
+  createdAt: Date;
+}
+
+interface VariantRow {
+  id: number;
+  source_id: string;
+  source_caption: string;
+  kind: VariantKind;
+  audio: string | null;
+  status: VariantStatus;
+  file: string | null;
+  note: string;
+  error: string | null;
+  scheduled_id: number | null;
+  created_at: number;
+}
+
+function toVariant(r: VariantRow): Variant {
+  return {
+    id: r.id,
+    sourceId: r.source_id,
+    sourceCaption: r.source_caption,
+    kind: r.kind,
+    audio: r.audio,
+    status: r.status,
+    file: r.file,
+    note: r.note,
+    error: r.error,
+    scheduledId: r.scheduled_id,
+    createdAt: new Date(r.created_at),
+  };
+}
+
+const VARIANT_COLUMNS = { status: "status", file: "file", note: "note", error: "error", scheduledId: "scheduled_id" } as const;
+type VariantPatch = Partial<Pick<Variant, keyof typeof VARIANT_COLUMNS>>;
 
 export class Store {
   private readonly db: DatabaseSync;
@@ -232,5 +299,49 @@ export class Store {
 
   runs(limit: number): AiRun[] {
     return (this.db.prepare("SELECT * FROM ai_runs ORDER BY updated_at DESC LIMIT ?").all(limit) as unknown as RunRow[]).map(toRun);
+  }
+
+  addVariant(v: Pick<Variant, "sourceId" | "sourceCaption" | "kind" | "audio">, at: Date): number {
+    const result = this.db
+      .prepare("INSERT INTO variants (source_id, source_caption, kind, audio, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
+      .run(v.sourceId, v.sourceCaption, v.kind, v.audio, at.getTime());
+    return Number(result.lastInsertRowid);
+  }
+
+  /** Sets the given fields only; the column names come from a fixed map, never from input. */
+  setVariant(id: number, patch: VariantPatch): void {
+    const keys = Object.keys(patch) as (keyof VariantPatch)[];
+    const sets = keys.map((k) => `${VARIANT_COLUMNS[k]} = ?`).join(", ");
+    this.db.prepare(`UPDATE variants SET ${sets} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
+  }
+
+  variant(id: number): Variant | null {
+    const row = this.db.prepare("SELECT * FROM variants WHERE id = ?").get(id) as VariantRow | undefined;
+    return row ? toVariant(row) : null;
+  }
+
+  variants(): Variant[] {
+    return (this.db.prepare("SELECT * FROM variants ORDER BY created_at DESC, id DESC").all() as unknown as VariantRow[]).map(toVariant);
+  }
+
+  deleteVariant(id: number): boolean {
+    return Number(this.db.prepare("DELETE FROM variants WHERE id = ?").run(id).changes) > 0;
+  }
+
+  /** Reels that already have a variant, so the automatic pick skips them. */
+  variantSources(): Set<string> {
+    const rows = this.db.prepare("SELECT DISTINCT source_id FROM variants").all() as { source_id: string }[];
+    return new Set(rows.map((r) => r.source_id));
+  }
+
+  saveAnalysis(mediaId: string, analysis: unknown, at: Date): void {
+    this.db
+      .prepare("INSERT INTO reel_analyses (media_id, analysis, at) VALUES (?, ?, ?) ON CONFLICT(media_id) DO UPDATE SET analysis = excluded.analysis, at = excluded.at")
+      .run(mediaId, JSON.stringify(analysis), at.getTime());
+  }
+
+  analyses(): Map<string, { analysis: unknown; at: Date }> {
+    const rows = this.db.prepare("SELECT media_id, analysis, at FROM reel_analyses").all() as { media_id: string; analysis: string; at: number }[];
+    return new Map(rows.map((r) => [r.media_id, { analysis: JSON.parse(r.analysis) as unknown, at: new Date(r.at) }]));
   }
 }

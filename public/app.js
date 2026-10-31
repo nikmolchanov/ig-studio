@@ -1336,6 +1336,8 @@ function accountTrialsTable(rows) {
 
 async function trialsPage() {
   const container = h("div", {});
+  // Made once: it keeps polling while variants render, so a queue refresh must not recreate it.
+  const variants = variantsPanel(() => render());
   const render = async () => {
     const { slots, queue, history, accountTrials } = await api("/api/trials");
     const repack = async () => {
@@ -1345,6 +1347,8 @@ async function trialsPage() {
     container.replaceChildren(
       h("h1", {}, "Trial Reels"),
       h("p", { class: "muted" }, "Пробные рилсы видят только те, кто на вас не подписан, — это проверка на незнакомцах без риска для профиля. Музыку из библиотеки Instagram через API прикрепить нельзя: звук должен быть уже в видео. Публикация идёт, пока приложение запущено."),
+      variants,
+      h("h2", {}, "Слоты и своя очередь"),
       slotsPanel(slots),
       h("div", { style: "margin-top:12px" }, addBatchPanel(render)),
       h("div", { class: "row spread" }, h("h2", {}, `Очередь (${queue.length})`), queue.length > 1 ? h("button", { onclick: repack, title: "Сдвинуть очередь в ближайшие слоты без пропусков" }, "Уплотнить") : null),
@@ -1360,9 +1364,210 @@ async function trialsPage() {
   return container;
 }
 
+// ---------- trial variants ----------
+
+const VARIANT_LABELS = { hook: "Новый хук", pacing: "Темп", audio: "Новый звук", subtitle: "Субтитры", reshare: "Повторный показ" };
+const VARIANT_HINTS = {
+  hook: "Перемонтируем начало: самый сильный момент ставим в первые 3 секунды. Момент выбирает Claude по кадрам.",
+  pacing: "Ускорим ролик на 15%, чтобы до конца досматривали чаще.",
+  audio: "Подложим трек из вашей библиотеки вместо исходного звука.",
+  subtitle: "Субтитры по речи; если речи нет — первая фраза подписи на экране в первые 3 секунды.",
+  reshare: "Тот же ролик, уменьшенный на размытом фоне: Instagram не примет его за дубликат.",
+};
+const VARIANT_STATUS = { pending: ["Ждёт обработки", ""], rendering: ["Делается…", ""], ready: ["Готов", "good"], failed: ["Не получилось", "bad"], queued: ["В очереди публикации", "good"] };
+
+function uploadInput(label, accept, path, done) {
+  const input = h("input", { type: "file", accept, hidden: true });
+  const button = h("button", { class: "chip-button", onclick: () => input.click() }, label);
+  input.addEventListener("change", async () => {
+    if (!input.files?.length) return;
+    const form = new FormData();
+    form.append("file", input.files[0]);
+    const restore = busy(button, "Загружаю…");
+    try {
+      await api(path, { method: "POST", body: form });
+      await done();
+    } catch (e) {
+      alert(e.message);
+      restore();
+    }
+  });
+  return h("span", {}, button, input);
+}
+
+function variantSettings(data, refresh) {
+  const count = h("select", { style: "width:auto" }, [1, 2, 3, 5].map((n) => h("option", { value: n }, `${n}`)));
+  count.value = "3";
+  const auto = async (e) => {
+    const done = busy(e.target, "Подбираю…");
+    try {
+      const r = await api("/api/variants/auto", { method: "POST", body: { count: Number(count.value) } });
+      if (!r.ids.length) alert(r.skipped ? "Подходящим рилсам не хватает видео — загрузите исходники в списке ниже." : "Новых подходящих рилсов нет.");
+      await refresh();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      done();
+    }
+  };
+  const words = h("input", { value: data.skipWords.join(", "), placeholder: "#ad, реклама" });
+  const saveWords = async (e) => {
+    const done = busy(e.target, "…");
+    await api("/api/variants/settings", { method: "PUT", body: { skipWords: words.value.split(",").map((w) => w.trim()).filter(Boolean) } }).catch((err) => alert(err.message));
+    done();
+    await refresh();
+  };
+  return card(
+    "Варианты старых рилсов",
+    "из рилса, который уже вышел, делается пробная версия, и её видят новые люди",
+    h("p", { class: "small" }, "Варианты делаются у вас на компьютере. Вы смотрите результат и сами ставите его в очередь — без вашего нажатия ничего не публикуется."),
+    h("div", { class: "options" },
+      h("div", { class: "stack-sm" }, h("label", {}, "Подобрать автоматически"), h("div", { class: "row" }, count, h("span", { class: "small" }, "рилса"), h("button", { class: "primary", onclick: auto }, "Подобрать и сделать")), h("div", { class: "muted small" }, "Берём рилсы старше 3 дней с лучшими просмотрами, у которых ещё нет вариантов, и делаем то, что им подходит.")),
+      h("div", { class: "stack-sm" }, h("label", {}, "Не трогать рилсы со словами в подписи"), h("div", { class: "row" }, h("div", { style: "flex:1;min-width:160px" }, words), h("button", { onclick: saveWords }, "Сохранить")))),
+    h("div", { class: "stack-sm" },
+      h("label", {}, "Мои треки для «Нового звука»"),
+      h("div", { class: "examples" }, data.audio.map((a) => h("span", { class: "tag" }, a)), uploadInput("+ Добавить трек", "audio/*", "/api/audio", refresh)),
+      h("div", { class: "muted small" }, "Музыку из библиотеки Instagram через API подложить нельзя, поэтому трек нужен файлом: свой или с правом на использование.")),
+    data.tools.transcribe ? null : h("p", { class: "muted small" }, "Распознавание речи не установлено: «Субтитры» вынесут на экран первую фразу подписи."),
+  );
+}
+
+function candidateRow(c, data, refresh) {
+  const suggested = new Set(c.suggestions.map((s) => s.kind));
+  const boxes = Object.keys(VARIANT_LABELS).map((kind) => {
+    const input = h("input", { type: "checkbox", checked: suggested.has(kind), disabled: kind === "audio" && !data.audio.length });
+    const reason = c.suggestions.find((s) => s.kind === kind)?.reason;
+    return [kind, input, h("label", { class: "inline small", title: reason ? `Подходит: ${reason}` : VARIANT_HINTS[kind] }, input, VARIANT_LABELS[kind], reason ? " ★" : "")];
+  });
+  const track = data.audio.length ? h("select", { style: "width:auto" }, data.audio.map((a) => h("option", { value: a }, a))) : null;
+  const make = async (e) => {
+    const kinds = boxes.filter(([, input]) => input.checked).map(([kind]) => kind);
+    if (!kinds.length) return alert("Отметьте хотя бы один вариант");
+    const done = busy(e.target, "…");
+    try {
+      await api("/api/variants", { method: "POST", body: { sourceId: c.id, kinds, ...(kinds.includes("audio") ? { audio: track?.value } : {}) } });
+      await refresh();
+    } catch (err) {
+      alert(err.message);
+      done();
+    }
+  };
+  return h("tr", {},
+    h("td", { class: "post-cell" }, postLink({ ...c, permalink: c.permalink }), h("div", { class: "muted small" }, `${shortDate(c.postedAt)} · ${num(c.views)} просм. · ${c.multiple == null ? "—" : `${c.multiple.toFixed(1)}×`} · skip ${pct0(c.skipRate)}`, c.used ? h("span", { class: "tag", style: "margin-left:6px" }, "есть варианты") : null)),
+    h("td", {}, h("div", { class: "kinds" }, boxes.map(([, , label]) => label)), track),
+    h("td", {}, c.sourceReady ? h("button", { class: "primary", onclick: make }, "Сделать") : h("div", { class: "stack-sm" }, h("div", { class: "muted small" }, "Instagram не отдаёт видео"), uploadInput("Загрузить исходник", "video/*", `/api/sources/${c.id}`, refresh))),
+  );
+}
+
+function candidatesCard(data, refresh) {
+  if (!data.candidates.length) return card("Рилсы для вариантов", null, note("Пока нет рилсов старше 3 дней."));
+  return card(
+    "Рилсы для вариантов",
+    "★ — что подходит рилсу по его цифрам; наведите, чтобы узнать почему",
+    h("div", { class: "table-wrap" }, h("table", {}, h("tr", {}, h("th", {}, "Рилс"), h("th", {}, "Варианты"), h("th", {}, "")), data.candidates.map((c) => candidateRow(c, data, refresh)))),
+  );
+}
+
+function variantCard(v, refresh, onQueued) {
+  const [status, tone] = VARIANT_STATUS[v.status];
+  const graduation = h("select", { style: "width:auto" }, Object.entries(GRADUATION).map(([value, label]) => h("option", { value }, label)));
+  const act = (label, fn, cls = "") => h("button", { class: cls, onclick: async (e) => { const done = busy(e.target, "…"); try { await fn(); await refresh(); await onQueued?.(); } catch (err) { alert(err.message); done(); } } }, label);
+  return h("div", { class: "panel variant" },
+    v.file && ["ready", "queued"].includes(v.status) ? h("video", { src: `/media/${v.file}`, controls: true, muted: true, playsinline: true, preload: "metadata" }) : h("div", { class: "variant-placeholder muted small" }, v.status === "failed" ? "—" : h("span", { class: "spinner" })),
+    h("div", { class: "stack-sm" },
+      h("div", { class: "row spread" }, h("strong", {}, VARIANT_LABELS[v.kind]), h("span", { class: `tag ${tone}` }, status)),
+      h("div", { class: "small" }, firstLine(v.sourceCaption, 70)),
+      v.note ? h("div", { class: "muted small" }, v.note) : null,
+      v.error ? h("div", { class: "error small" }, v.error) : null,
+      v.status === "ready" ? h("div", { class: "row" }, graduation, act("В очередь", () => api(`/api/variants/${v.id}/queue`, { method: "POST", body: { graduation: graduation.value } }), "primary")) : null,
+      ["ready", "failed"].includes(v.status) ? act("Удалить", () => api(`/api/variants/${v.id}`, { method: "DELETE" })) : null));
+}
+
+function variantsPanel(onQueued) {
+  const box = h("div", { class: "stack-lg" }, h("p", { class: "muted" }, "Загрузка вариантов…"));
+  let timer = null;
+  const refresh = async () => {
+    clearTimeout(timer);
+    try {
+      const data = await api("/api/variants");
+      box.replaceChildren(
+        ...[
+          variantSettings(data, refresh),
+          data.variants.length ? card(`Сделанные варианты (${data.variants.length})`, "посмотрите и поставьте лучшие в очередь", h("div", { class: "variants" }, data.variants.map((v) => variantCard(v, refresh, onQueued)))) : null,
+          candidatesCard(data, refresh),
+        ].filter(Boolean),
+      );
+      if (data.variants.some((v) => v.status === "pending" || v.status === "rendering")) timer = setTimeout(() => box.isConnected && refresh(), 3000);
+    } catch (e) {
+      box.replaceChildren(errorBox(e));
+    }
+  };
+  refresh();
+  return box;
+}
+
+// ---------- Reels AI ----------
+
+const GROUP_TITLES = { top: "Лучшие", middle: "Средние", bottom: "Худшие" };
+
+function reelAiCard(p) {
+  const a = p.analysis;
+  const r = p.row;
+  return h("div", { class: "panel reel-ai" },
+    p.thumbnailUrl ? h("img", { class: "reel-cover", src: p.thumbnailUrl, alt: "" }) : null,
+    h("div", { class: "stack-sm" },
+      postLink(r, 60),
+      h("div", { class: "muted small" }, `${num(r.views)} просм. · skip ${pct0(r.skipRate)} · ${duration(r.avgWatchMs)}`),
+      a
+        ? h("div", { class: "stack-sm" },
+            h("div", { class: "row" }, h("span", { class: `tag ${a.hookScore >= 7 ? "good" : a.hookScore <= 4 ? "bad" : ""}` }, `Хук ${a.hookScore}/10`)),
+            h("p", { class: "small" }, h("strong", {}, "Почему так: "), a.verdict),
+            h("p", { class: "small" }, h("strong", {}, "Что сделать: "), a.fix),
+            h("details", { class: "small" }, h("summary", { class: "muted" }, "Подробнее"),
+              h("p", {}, h("strong", {}, "Начало: "), a.hook), h("p", {}, h("strong", {}, "Темп: "), a.pacing), h("p", {}, h("strong", {}, "Картинка: "), a.visuals), h("p", {}, h("strong", {}, "Текст на экране: "), a.onScreenText)))
+        : h("p", { class: "muted small" }, "Ещё не разобран.")));
+}
+
+function reelsAiView(initial) {
+  const box = h("div", { class: "stack-lg reels-ai" });
+  let timer = null;
+  const render = (d) => {
+    const run = async (e) => {
+      const done = busy(e.target, "Запускаю…");
+      try {
+        await api("/api/analytics/reels-ai/run", { method: "POST" });
+        render(await api("/api/analytics/reels-ai"));
+      } catch (err) {
+        alert(err.message);
+        done();
+      }
+    };
+    const share = d.total ? d.done / d.total : 0;
+    const head = d.running
+      ? h("div", { class: "progress" }, h("div", { class: "row spread" }, h("span", { class: "row" }, h("span", { class: "spinner" }), "Claude смотрит рилсы…"), h("strong", { class: "percent" }, `${d.done} из ${d.total}`)), h("div", { class: "bar" }, h("div", { class: "fill", style: `width:${(share * 100).toFixed(1)}%` })), note("Каждый рилс — отдельный запрос к Claude, обычно 20–60 секунд. Страницу можно не трогать."))
+      : h("div", { class: "row" }, h("button", { class: "primary", onclick: run }, d.summary ? "Разобрать заново" : "Разобрать рилсы"), d.summaryAt ? h("span", { class: "muted small" }, `Последний разбор: ${date(d.summaryAt)}`) : null);
+    const list = (title, items, cls) => h("div", { class: "stack-sm" }, h("strong", { class: cls }, title), h("ul", { class: "takeaways" }, items.map((t) => h("li", {}, t))));
+    const parts = [
+      card("Reels AI", "что работает в ваших рилсах и почему — по самим видео", h("p", { class: "small" }, "Claude смотрит кадры трёх лучших, трёх средних и трёх худших рилсов за 90 дней: первые секунды подробно, дальше — по ходу ролика. Потом сравнивает группы. Разбор рилса хранится неделю."), head,
+        d.errors.length ? h("details", { class: "small" }, h("summary", { class: "error" }, `Не удалось разобрать: ${d.errors.length}`), h("ul", {}, d.errors.map((e) => h("li", {}, e)))) : null),
+      d.summary ? h("div", { class: "grid halves summary3" }, card("Что работает", null, list("", d.summary.working, "ok")), card("Что не работает", null, list("", d.summary.notWorking, "error")), card("Что делать дальше", null, list("", d.summary.next, ""))) : null,
+      d.picks.length ? null : note("Нужно хотя бы три рилса за последние 90 дней."),
+      ...["top", "middle", "bottom"].map((g) => {
+        const picks = d.picks.filter((p) => p.group === g);
+        return picks.length ? h("div", { class: "stack-sm" }, h("h2", {}, GROUP_TITLES[g]), h("div", { class: "reels-ai-grid" }, picks.map(reelAiCard))) : null;
+      }),
+    ];
+    box.replaceChildren(...parts.filter(Boolean));
+    clearTimeout(timer);
+    if (d.running) timer = setTimeout(async () => box.isConnected && render(await api("/api/analytics/reels-ai")), 3000);
+  };
+  render(initial);
+  return box;
+}
+
 // ---------- analytics ----------
 
-const ANALYTICS_TABS = { growth: "Рост", content: "Контент", reels: "Рилсы", posts: "Посты", audience: "Аудитория", timing: "Время", reach: "Охват" };
+const ANALYTICS_TABS = { growth: "Рост", content: "Контент", reels: "Рилсы", "reels-ai": "Reels AI", posts: "Посты", audience: "Аудитория", timing: "Время", reach: "Охват" };
 const RANGE_OPTIONS = { 7: "7 дн.", 14: "14 дн.", 30: "30 дн.", 90: "90 дн." };
 const REACH_TYPES = { REEL: "Рилсы", CAROUSEL_CONTAINER: "Карусели", POST: "Фото", STORY: "Сторис", AD: "Реклама", IGTV: "Видео" };
 const CONTACT_BUTTONS = { EMAIL: "Почта", CALL: "Звонок", TEXT: "Сообщение", DIRECTION: "Маршрут", BOOK_NOW: "Запись", INSTANT_EXPERIENCE: "Мгновенный опыт", UNDEFINED: "Другое" };
@@ -1768,7 +1973,9 @@ function reachView(d) {
   );
 }
 
-const ANALYTICS_VIEWS = { growth: growthView, content: contentView, reels: reelsView, posts: postsView, audience: audienceView, timing: timingView, reach: reachView };
+const ANALYTICS_VIEWS = { growth: growthView, content: contentView, reels: reelsView, "reels-ai": reelsAiView, posts: postsView, audience: audienceView, timing: timingView, reach: reachView };
+/** Tabs with a fixed period of their own, where the range picker does not apply. */
+const FIXED_PERIOD = { audience: "Демография — за текущий месяц: другого периода Instagram для неё не даёт.", "reels-ai": "Разбираются рилсы за последние 90 дней." };
 
 async function analyticsPage() {
   const controls = h("div", { class: "stack" });
@@ -1779,8 +1986,8 @@ async function analyticsPage() {
       ? h("label", { class: "inline small", title: "Trial-рилсы видят только не подписчики. Среди них бывают копии старых рилсов, выложенные другими сервисами." },
           h("input", { type: "checkbox", checked: trials, onchange: (e) => { state.analytics.trials = e.target.checked; load(); } }), "Учитывать trial-рилсы")
       : null;
-    const range = tab === "audience"
-      ? note("Демография — за текущий месяц: другого периода Instagram для неё не даёт.")
+    const range = FIXED_PERIOD[tab]
+      ? note(FIXED_PERIOD[tab])
       : h("div", { class: "row" }, h("span", { class: "muted small" }, "Период"), segmented(RANGE_OPTIONS, days, (v) => { state.analytics.days = Number(v); load(); }), trialToggle);
     controls.replaceChildren(segmented(ANALYTICS_TABS, tab, (t) => { state.analytics.tab = t; load(); }), range);
     body.classList.add("loading");
