@@ -184,6 +184,13 @@ function toVariant(r: VariantRow): Variant {
 const VARIANT_COLUMNS = { status: "status", file: "file", note: "note", error: "error", scheduledId: "scheduled_id" } as const;
 type VariantPatch = Partial<Pick<Variant, keyof typeof VARIANT_COLUMNS>>;
 
+/** Tables that keep one JSON value per key with its time. Their names are fixed here, never taken from input. */
+const JSON_TABLES = {
+  reel_analyses: { key: "media_id", value: "analysis" },
+  post_insights: { key: "post_id", value: "insights" },
+} as const;
+type JsonTable = keyof typeof JSON_TABLES;
+
 export class Store {
   private readonly db: DatabaseSync;
 
@@ -337,29 +344,37 @@ export class Store {
     return new Set(rows.map((r) => r.source_id));
   }
 
-  saveAnalysis(mediaId: string, analysis: unknown, at: Date): void {
+  /** One JSON value per key with the time it was saved; a second save of the key replaces the first. */
+  private saveJson(table: JsonTable, key: string, value: unknown, at: Date): void {
+    const { key: k, value: v } = JSON_TABLES[table];
     this.db
-      .prepare("INSERT INTO reel_analyses (media_id, analysis, at) VALUES (?, ?, ?) ON CONFLICT(media_id) DO UPDATE SET analysis = excluded.analysis, at = excluded.at")
-      .run(mediaId, JSON.stringify(analysis), at.getTime());
+      .prepare(`INSERT INTO ${table} (${k}, ${v}, at) VALUES (?, ?, ?) ON CONFLICT(${k}) DO UPDATE SET ${v} = excluded.${v}, at = excluded.at`)
+      .run(key, JSON.stringify(value), at.getTime());
+  }
+
+  /** The saved values of `keys`, or of every key when `keys` is not given. */
+  private readJson(table: JsonTable, keys?: string[]): Map<string, { value: unknown; at: Date }> {
+    const { key: k, value: v } = JSON_TABLES[table];
+    const where = keys ? ` WHERE ${k} IN (${keys.map(() => "?").join(",")})` : "";
+    const rows = this.db.prepare(`SELECT ${k} AS key, ${v} AS value, at FROM ${table}${where}`).all(...(keys ?? [])) as { key: string; value: string; at: number }[];
+    return new Map(rows.map((r) => [r.key, { value: JSON.parse(r.value) as unknown, at: new Date(r.at) }]));
+  }
+
+  saveAnalysis(mediaId: string, analysis: unknown, at: Date): void {
+    this.saveJson("reel_analyses", mediaId, analysis, at);
   }
 
   analyses(): Map<string, { analysis: unknown; at: Date }> {
-    const rows = this.db.prepare("SELECT media_id, analysis, at FROM reel_analyses").all() as { media_id: string; analysis: string; at: number }[];
-    return new Map(rows.map((r) => [r.media_id, { analysis: JSON.parse(r.analysis) as unknown, at: new Date(r.at) }]));
+    return new Map([...this.readJson("reel_analyses")].map(([id, r]) => [id, { analysis: r.value, at: r.at }]));
   }
 
   saveInsights(postId: string, insights: PostInsights, at: Date): void {
-    this.db
-      .prepare("INSERT INTO post_insights (post_id, insights, at) VALUES (?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET insights = excluded.insights, at = excluded.at")
-      .run(postId, JSON.stringify(insights), at.getTime());
+    this.saveJson("post_insights", postId, insights, at);
   }
 
   savedInsights(postIds: string[]): Map<string, { insights: PostInsights; at: Date }> {
     if (!postIds.length) return new Map();
-    const rows = this.db
-      .prepare(`SELECT post_id, insights, at FROM post_insights WHERE post_id IN (${postIds.map(() => "?").join(",")})`)
-      .all(...postIds) as { post_id: string; insights: string; at: number }[];
-    return new Map(rows.map((r) => [r.post_id, { insights: JSON.parse(r.insights) as PostInsights, at: new Date(r.at) }]));
+    return new Map([...this.readJson("post_insights", postIds)].map(([id, r]) => [id, { insights: r.value as PostInsights, at: r.at }]));
   }
 
   clearInsights(): void {
