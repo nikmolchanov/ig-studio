@@ -1,7 +1,7 @@
 // SQLite persistence. Rows are mapped to domain values in exactly one place each.
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { DailyValue, PublishRequest, ScheduledPost, ScheduleState, ViewSnapshot } from "../domain/types.ts";
+import type { DailyValue, PostInsights, PublishRequest, ScheduledPost, ScheduleState, ViewSnapshot } from "../domain/types.ts";
 import type { VariantKind } from "../domain/variants.ts";
 
 const SCHEMA = `
@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS variants (
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS reel_analyses (media_id TEXT PRIMARY KEY, analysis TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS post_insights (post_id TEXT PRIMARY KEY, insights TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS closed_totals (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const UPSERT_VIEWS =
@@ -343,5 +345,33 @@ export class Store {
   analyses(): Map<string, { analysis: unknown; at: Date }> {
     const rows = this.db.prepare("SELECT media_id, analysis, at FROM reel_analyses").all() as { media_id: string; analysis: string; at: number }[];
     return new Map(rows.map((r) => [r.media_id, { analysis: JSON.parse(r.analysis) as unknown, at: new Date(r.at) }]));
+  }
+
+  saveInsights(postId: string, insights: PostInsights, at: Date): void {
+    this.db
+      .prepare("INSERT INTO post_insights (post_id, insights, at) VALUES (?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET insights = excluded.insights, at = excluded.at")
+      .run(postId, JSON.stringify(insights), at.getTime());
+  }
+
+  savedInsights(postIds: string[]): Map<string, { insights: PostInsights; at: Date }> {
+    if (!postIds.length) return new Map();
+    const rows = this.db
+      .prepare(`SELECT post_id, insights, at FROM post_insights WHERE post_id IN (${postIds.map(() => "?").join(",")})`)
+      .all(...postIds) as { post_id: string; insights: string; at: number }[];
+    return new Map(rows.map((r) => [r.post_id, { insights: JSON.parse(r.insights) as PostInsights, at: new Date(r.at) }]));
+  }
+
+  clearInsights(): void {
+    this.db.exec("DELETE FROM post_insights");
+  }
+
+  /** Account numbers for a period Instagram no longer changes, kept for good. */
+  saveClosedTotal(key: string, value: Record<string, number>): void {
+    this.db.prepare("INSERT INTO closed_totals (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value));
+  }
+
+  closedTotal(key: string): Record<string, number> | null {
+    const row = this.db.prepare("SELECT value FROM closed_totals WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as Record<string, number>) : null;
   }
 }

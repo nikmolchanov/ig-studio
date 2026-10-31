@@ -89,6 +89,20 @@ describe("GET /api/analytics/:tab", () => {
     expect(body.days.every((d: { follows: number; unfollows: number }) => d.follows === 0 && d.unfollows === 0)).toBe(true);
   });
 
+  it("keeps days Instagram has closed across a restart and asks only about the last week", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ig-analytics-"));
+    const pluginDir = join(import.meta.dirname, "../vendor/instagram-agent");
+    const open = () => createApp(createContext({ dataDir: dir, dbPath: join(dir, "db.sqlite"), pluginDir, voicePath: join(dir, "v.md"), claudeBin: "claude", now: () => now }));
+    const total = vi.spyOn(DemoSource.prototype, "accountTotal");
+    const first = (await request(open()).get("/api/analytics/growth?days=30").expect(200)).body;
+    expect(total).toHaveBeenCalledTimes(31);
+    total.mockClear();
+    const again = (await request(open()).get("/api/analytics/growth?days=30").expect(200)).body;
+    // 22 days ended more than eight days ago; 8 recent days and the taps are asked again.
+    expect(total).toHaveBeenCalledTimes(9);
+    expect(again.days).toEqual(first.days);
+  });
+
   it("asks again after a failure instead of caching it", async () => {
     const { app } = setup();
     const total = vi.spyOn(DemoSource.prototype, "accountTotal").mockRejectedValueOnce(new Error("busy"));

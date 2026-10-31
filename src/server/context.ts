@@ -29,6 +29,8 @@ export interface Config {
 
 export const DEFAULTS = { apiVersion: "v23.0", language: "Russian", redirectUri: "https://localhost/ig-studio/callback" } as const;
 const INSIGHTS_TTL_MS = 10 * 60_000;
+const MATURE_INSIGHTS_TTL_MS = 6 * 3_600_000;
+const MATURE_AGE_MS = 7 * 86_400_000;
 /** Long-lived tokens last 60 days; refreshing weekly keeps them alive while the app runs. */
 const REFRESH_AFTER_MS = 7 * 86_400_000;
 const VIEWS_EVERY_MS = 3_600_000;
@@ -78,22 +80,36 @@ function graphFactory(store: Store, setting: (key: SettingKey) => string, fetch?
   };
 }
 
-/** Post insights cached for a few minutes; a post whose insights fail counts as having none. */
-function insightsCache(source: () => InstagramSource, now: () => Date) {
-  const cache = new Map<string, { at: number; value: PostInsights }>();
-  async function one(post: Post, fresh: number): Promise<[string, PostInsights]> {
-    const hit = cache.get(post.id);
-    if (hit && hit.at > fresh) return [post.id, hit.value];
-    const value = await source().postInsights(post.id, post.surface).catch((): PostInsights => ({}));
-    cache.set(post.id, { at: now().getTime(), value });
-    return [post.id, value];
+/** How long a post's insights are trusted: its numbers move for about a week, then barely. */
+function insightsTtl(post: Post, at: number): number {
+  return at - post.postedAt.getTime() > MATURE_AGE_MS ? MATURE_INSIGHTS_TTL_MS : INSIGHTS_TTL_MS;
+}
+
+/**
+ * Post insights kept in the database, so a restart does not ask Instagram again: ten minutes for a post
+ * younger than a week, six hours after that. A post whose insights fail counts as having none, unsaved.
+ */
+function insightsCache(store: Store, source: () => InstagramSource, now: () => Date) {
+  async function fetchOne(post: Post): Promise<PostInsights> {
+    try {
+      const value = await source().postInsights(post.id, post.surface);
+      store.saveInsights(post.id, value, now());
+      return value;
+    } catch {
+      return {};
+    }
   }
   return {
     async load(posts: Post[]): Promise<Record<string, PostInsights>> {
-      const fresh = now().getTime() - INSIGHTS_TTL_MS;
-      return Object.fromEntries(await Promise.all(posts.map((p) => one(p, fresh))));
+      const at = now().getTime();
+      const saved = store.savedInsights(posts.map((p) => p.id));
+      const one = async (post: Post): Promise<[string, PostInsights]> => {
+        const hit = saved.get(post.id);
+        return [post.id, hit && at - hit.at.getTime() < insightsTtl(post, at) ? hit.insights : await fetchOne(post)];
+      };
+      return Object.fromEntries(await Promise.all(posts.map(one)));
     },
-    clear: () => cache.clear(),
+    clear: () => store.clearInsights(),
   };
 }
 
@@ -135,7 +151,7 @@ export function createContext(config: Config): Context {
   const setting = settingReader(store, config);
   const graph = graphFactory(store, setting, config.fetch);
   const source = () => graph() ?? demo;
-  const cache = insightsCache(source, now);
+  const cache = insightsCache(store, source, now);
 
   function storeToken(token: string | null): void {
     store.setSetting("token", token || null);

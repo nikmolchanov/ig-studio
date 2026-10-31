@@ -382,6 +382,60 @@ describe("context", () => {
   });
 });
 
+describe("insights kept in the database", () => {
+  function counting(fail = false) {
+    let calls = 0;
+    const fetch = (async (url: string | URL) => {
+      if (String(url).includes("/insights") && String(url).includes("reach")) calls++;
+      if (fail) return new Response(JSON.stringify({ error: { message: "busy", code: 4 } }), { status: 400 });
+      return new Response(JSON.stringify({ data: [{ name: "reach", values: [{ value: calls }] }] }));
+    }) as typeof globalThis.fetch;
+    return { fetch, calls: () => calls };
+  }
+
+  it("keeps a week-old post's insights for six hours, across a restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+    let clock = new Date("2026-10-27T12:00:00Z");
+    const { fetch, calls } = counting();
+    const open = () => createContext({ dataDir: dir, dbPath: join(dir, "db.sqlite"), pluginDir: "", voicePath: "", claudeBin: "claude", fetch, now: () => clock });
+    const first = open();
+    first.storeToken("T");
+    const old = (await new DemoSource(clock).posts(36)).filter((p) => p.surface === "FEED" && clock.getTime() - p.postedAt.getTime() > 8 * 86_400_000).slice(0, 1);
+    expect((await first.insights(old))[old[0]!.id]).toEqual({ reach: 1 });
+    clock = new Date(clock.getTime() + 6 * 3_600_000 - 1);
+    expect((await open().insights(old))[old[0]!.id]).toEqual({ reach: 1 });
+    expect(calls()).toBe(1);
+    clock = new Date(clock.getTime() + 1);
+    expect((await open().insights(old))[old[0]!.id]).toEqual({ reach: 2 });
+  });
+
+  it("asks again after a failure instead of keeping the empty answer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+    const clock = new Date("2026-10-27T12:00:00Z");
+    const { fetch, calls } = counting(true);
+    const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: "", voicePath: "", claudeBin: "claude", fetch, now: () => clock });
+    ctx.storeToken("T");
+    const posts = await new DemoSource(clock).posts(1);
+    expect(await ctx.insights(posts)).toEqual({ "demo-1": {} });
+    expect(calls()).toBe(2); // the full metric set, then the safe one
+    await ctx.insights(posts);
+    expect(calls()).toBe(4);
+  });
+
+  it("forgets saved insights when the token changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+    const clock = new Date("2026-10-27T12:00:00Z");
+    const { fetch, calls } = counting();
+    const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: "", voicePath: "", claudeBin: "claude", fetch, now: () => clock });
+    ctx.storeToken("T");
+    const posts = await new DemoSource(clock).posts(1);
+    await ctx.insights(posts);
+    ctx.storeToken("T2");
+    expect((await ctx.insights(posts))["demo-1"]).toEqual({ reach: 2 });
+    expect(calls()).toBe(2);
+  });
+});
+
 describe("playbook", () => {
   it("serves the guidelines and says whether the full book is present", async () => {
     const { app, dir } = setup();

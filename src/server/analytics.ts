@@ -35,6 +35,8 @@ const REEL_TOP = 6;
 const PLACES = 6;
 /** Account numbers change slowly, and the growth tab alone asks once per day of the period (up to 90 times). */
 const CACHE_MS = 30 * 60_000;
+/** Instagram finalises a day's follows and unfollows within about a week; after eight days a day is closed. */
+const CLOSED_AFTER_MS = 8 * DAY_MS;
 const AUDIENCES: Audience[] = ["followers", "reached", "engaged"];
 /** Most accounts leave gender unset ("U"); shares are taken among those who set it. */
 const GENDERS = ["F", "M"];
@@ -86,12 +88,23 @@ function accountWindow(now: Date, days: number): { since: Date; until: Date } {
   return { since: new Date(until.getTime() - days * DAY_MS), until };
 }
 
+/** A day's follows and unfollows, from the database once Instagram has closed the day. */
+async function followDay(ctx: Context, account: Account, accountId: string, from: Date): Promise<Breakdown> {
+  const until = new Date(from.getTime() + DAY_MS);
+  const key = `${accountId}|follows_and_unfollows|${from.toISOString().slice(0, 10)}`;
+  const kept = ctx.store.closedTotal(key);
+  if (kept) return kept;
+  const value = await account.total("follows_and_unfollows", "follow_type", from, until);
+  if (ctx.now().getTime() - until.getTime() >= CLOSED_AFTER_MS) ctx.store.saveClosedTotal(key, value);
+  return value;
+}
+
 /** Follows and unfollows of each day: Instagram gives unfollows only as a total, so one question per day. */
-function followDays(account: Account, since: Date, days: number): Promise<FollowDay[]> {
+function followDays(ctx: Context, account: Account, accountId: string, since: Date, days: number): Promise<FollowDay[]> {
   return Promise.all(
     Array.from({ length: days }, async (_, i) => {
       const from = new Date(since.getTime() + i * DAY_MS);
-      const b = await account.total("follows_and_unfollows", "follow_type", from, new Date(from.getTime() + DAY_MS));
+      const b = await followDay(ctx, account, accountId, from);
       return { date: from.toISOString().slice(0, 10), follows: b.FOLLOWER ?? 0, unfollows: b.NON_FOLLOWER ?? 0 };
     }),
   );
@@ -105,9 +118,9 @@ async function newFollowsOnly(ctx: Context, account: Account, days: number): Pro
 
 const growth: Tab = async (ctx, { days }, account) => {
   const { since, until } = accountWindow(ctx.now(), days);
-  const [profile, follows, taps] = await Promise.all([
-    account.source.profile(),
-    followDays(account, since, days).catch(() => null),
+  const profile = await account.source.profile();
+  const [follows, taps] = await Promise.all([
+    followDays(ctx, account, profile.id, since, days).catch(() => null),
     account.total("profile_links_taps", "contact_button_type", since, until).catch(() => null),
   ]);
   const net = follows && netSeries(follows);
