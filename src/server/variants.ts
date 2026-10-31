@@ -71,13 +71,21 @@ interface Job {
   dir: string;
 }
 
-async function hookStep(ctx: Context, { variant, src, info, dir }: Job): Promise<Step> {
+/** Claude's pick among the candidate moments, measured by ffmpeg. */
+async function pickHook(ctx: Context, { variant, src, info, dir }: Job): Promise<{ start: number; reason: string }> {
   const candidates = hookCandidates(await ctx.media.signals(src), info.duration, HOOK_CANDIDATES);
   if (!candidates.length) throw new Error("Ролик слишком короткий, чтобы переставить начало");
   // Two frames per candidate: where it starts and a moment later, so Claude sees the movement.
   const times = candidates.flatMap((t) => [t, t + HOOK_SECOND_LOOK].filter((x) => x < info.duration));
   const frames = await ctx.media.frames(src, times, dir);
-  const choice = parseJsonAnswer(await ctx.ask(hookPrompt(variant.sourceCaption, frames), dir), hookChoiceSchema);
+  return parseJsonAnswer(await ctx.ask(hookPrompt(variant.sourceCaption, frames), dir), hookChoiceSchema);
+}
+
+/** The opening is picked once per reel video; another hook variant of it reuses the pick. */
+async function hookStep(ctx: Context, job: Job): Promise<Step> {
+  const id = job.variant.sourceId;
+  const choice = ctx.store.hookChoice(id) ?? (await pickHook(ctx, job));
+  ctx.store.saveHookChoice(id, choice);
   return { extra: { hookStart: choice.start }, note: `Начало с ${choice.start} с: ${choice.reason}` };
 }
 
@@ -229,6 +237,8 @@ export function registerVariantRoutes(app: express.Express, ctx: Context, upload
     const id = String(req.params.id);
     if (!SAFE_NAME.test(id)) throw new BadRequest("Неверный id рилса");
     moveUpload(req.file, dirs(ctx).sources, `${id}.mp4`);
+    // A new video may open differently: the remembered pick no longer applies.
+    ctx.store.forgetHookChoice(id);
     res.json({ ok: true });
   });
 

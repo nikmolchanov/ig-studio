@@ -107,21 +107,24 @@ class ReelsAiJob {
     }
   }
 
+  /** The comparison is asked again only when the reels or their analyses changed since the last one. */
   private async summarize(picks: Pick[]): Promise<void> {
     const analyses = this.ctx.store.analyses();
     const items = picks.flatMap((p) => {
       const a = analyses.get(p.row.id)?.analysis as ReelAnalysis | undefined;
       return a ? [{ group: p.group, caption: p.row.caption, verdict: a.verdict }] : [];
     });
-    if (!items.length) return;
+    const basis = JSON.stringify(picks.map((p) => [p.group, p.row.id, analyses.get(p.row.id)?.at.getTime() ?? null]));
+    if (!items.length || savedSummary(this.ctx).basis === basis) return;
     const summary = parseJsonAnswer(await this.ctx.ask(summaryPrompt(items), this.ctx.config.dataDir), summarySchema);
-    this.ctx.store.setSetting(SUMMARY_KEY, JSON.stringify({ summary, at: this.ctx.now().toISOString() }));
+    this.ctx.store.setSetting(SUMMARY_KEY, JSON.stringify({ summary, at: this.ctx.now().toISOString(), basis }));
   }
 }
 
-function savedSummary(ctx: Context): { summary: ReelsSummary | null; summaryAt: string | null } {
-  const saved = JSON.parse(ctx.store.getSetting(SUMMARY_KEY) ?? "null") as { summary: ReelsSummary; at: string } | null;
-  return saved ? { summary: saved.summary, summaryAt: saved.at } : { summary: null, summaryAt: null };
+/** The last comparison, when it was made, and what it was based on. */
+function savedSummary(ctx: Context): { summary: ReelsSummary | null; summaryAt: string | null; basis: string | null } {
+  const saved = JSON.parse(ctx.store.getSetting(SUMMARY_KEY) ?? "null") as { summary: ReelsSummary; at: string; basis?: string } | null;
+  return saved ? { summary: saved.summary, summaryAt: saved.at, basis: saved.basis ?? null } : { summary: null, summaryAt: null, basis: null };
 }
 
 /** The reels under review with what Claude said about each, and the last comparison. */
@@ -129,7 +132,8 @@ async function reviewState(ctx: Context) {
   const { picks, posts } = await picksNow(ctx);
   const analyses = ctx.store.analyses();
   const view = (p: Pick) => ({ group: p.group, row: p.row, thumbnailUrl: posts.get(p.row.id)?.thumbnailUrl ?? null, analysis: analyses.get(p.row.id)?.analysis ?? null });
-  return { picks: picks.map(view), ...savedSummary(ctx) };
+  const { summary, summaryAt } = savedSummary(ctx);
+  return { picks: picks.map(view), summary, summaryAt };
 }
 
 export function registerReelsAiRoutes(app: express.Express, ctx: Context): void {

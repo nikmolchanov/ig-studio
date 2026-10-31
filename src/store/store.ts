@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS variants (
 CREATE TABLE IF NOT EXISTS reel_analyses (media_id TEXT PRIMARY KEY, analysis TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS post_insights (post_id TEXT PRIMARY KEY, insights TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS closed_totals (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hook_choices (source_id TEXT PRIMARY KEY, start REAL NOT NULL, reason TEXT NOT NULL);
 `;
 
 const UPSERT_VIEWS =
@@ -373,5 +374,20 @@ export class Store {
   closedTotal(key: string): Record<string, number> | null {
     const row = this.db.prepare("SELECT value FROM closed_totals WHERE key = ?").get(key) as { value: string } | undefined;
     return row ? (JSON.parse(row.value) as Record<string, number>) : null;
+  }
+
+  /** The opening Claude picked for a reel, so another hook variant of it needs no new question. */
+  saveHookChoice(sourceId: string, choice: { start: number; reason: string }): void {
+    this.db
+      .prepare("INSERT INTO hook_choices (source_id, start, reason) VALUES (?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET start = excluded.start, reason = excluded.reason")
+      .run(sourceId, choice.start, choice.reason);
+  }
+
+  hookChoice(sourceId: string): { start: number; reason: string } | null {
+    return (this.db.prepare("SELECT start, reason FROM hook_choices WHERE source_id = ?").get(sourceId) as { start: number; reason: string } | undefined) ?? null;
+  }
+
+  forgetHookChoice(sourceId: string): void {
+    this.db.prepare("DELETE FROM hook_choices WHERE source_id = ?").run(sourceId);
   }
 }

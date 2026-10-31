@@ -26,7 +26,10 @@ const ANSWERS: [string, object][] = [
   ['"start"', { start: 6, reason: "Кратер сверху" }],
 ];
 
+let clock = now;
+
 function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel: null }, transcript = "[]") {
+  clock = now;
   const dir = mkdtempSync(join(tmpdir(), "ig-variants-"));
   const runs: [string, string[]][] = [];
   const asked: { prompt: string; cwd: string }[] = [];
@@ -57,7 +60,7 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
     pluginDir: join(import.meta.dirname, "../vendor/instagram-agent"),
     voicePath: join(dir, "voice.md"),
     claudeBin: "claude",
-    now: () => now,
+    now: () => clock,
     spawn,
     exec,
     tools,
@@ -111,6 +114,25 @@ describe("making variants", () => {
     expect(frames.length).toBeLessThan(20);
     expect(runs.some(([bin, args]) => bin === "ffmpeg" && args.join(" ").includes("trim=start=6:end=9"))).toBe(true);
     expect((await list(app)).candidates.find((c) => c.id === "demo-4")?.used).toBe(true);
+  });
+
+  it("remembers the opening Claude picked for a reel until a new video is uploaded", async () => {
+    const { app, asked, idle, giveSource } = setup();
+    await giveSource("demo-4");
+    const hookAsks = () => asked.filter((a) => a.prompt.includes('"start"')).length;
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["hook"] }).expect(200);
+    await idle();
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["hook"] }).expect(200);
+    await idle();
+    expect(hookAsks()).toBe(1);
+    expect((await list(app)).variants.map((v) => [v.status, v.note])).toEqual([
+      ["ready", "Начало с 6 с: Кратер сверху"],
+      ["ready", "Начало с 6 с: Кратер сверху"],
+    ]);
+    await giveSource("demo-4");
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["hook"] }).expect(200);
+    await idle();
+    expect(hookAsks()).toBe(2);
   });
 
   it("fails in words when Instagram gives no video and none was uploaded", async () => {
@@ -227,10 +249,20 @@ describe("Reels AI", () => {
     expect(asked[0]!.prompt).toContain("f09.jpg");
     expect(asked[0]!.prompt).toContain("Измерено: 3 плана, средний 6.7 с, самый длинный 8 с, первая склейка на 6 с; речь не проверялась.");
 
+    // Nothing changed: no reel is analysed again and the comparison is not asked again either.
     const before = asked.length;
     await request(app).post("/api/analytics/reels-ai/run").expect(202);
     await (app.locals.reelsAi as { idle(): Promise<void> }).idle();
-    expect(asked.slice(before).map((a) => a.prompt.includes('"working"'))).toEqual([true]);
+    expect(asked.slice(before)).toEqual([]);
+    expect((await request(app).get("/api/analytics/reels-ai").expect(200)).body.summary).toEqual({ working: ["вид сверху"], notWorking: ["долгое начало"], next: ["снимать кратеры"] });
+
+    // A week later the reels are analysed again, so the comparison is redone.
+    clock = new Date(now.getTime() + 7 * 86_400_000);
+    const later = asked.length;
+    await request(app).post("/api/analytics/reels-ai/run").expect(202);
+    await (app.locals.reelsAi as { idle(): Promise<void> }).idle();
+    expect(asked.slice(later).filter((a) => a.prompt.includes('"working"'))).toHaveLength(1);
+    expect(asked.slice(later).filter((a) => a.prompt.includes('"hookScore"'))).toHaveLength(9);
   });
 
   it("reports reels it cannot see instead of guessing", async () => {
