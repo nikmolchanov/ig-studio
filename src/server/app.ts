@@ -13,6 +13,7 @@ import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
 import { InstagramError } from "../instagram/graph.ts";
 import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth.ts";
 import type { Context } from "./context.ts";
+import { registerAnalyticsRoutes } from "./analytics.ts";
 import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
 import { registerTrialRoutes } from "./trials.ts";
 import { loadSkills } from "./skills.ts";
@@ -265,6 +266,7 @@ export function createApp(ctx: Context): express.Express {
   });
 
   registerTrialRoutes(app, ctx);
+  registerAnalyticsRoutes(app, ctx);
 
   app.get("/api/schedule", (_req, res) => {
     res.json(ctx.scheduler.list());

@@ -2,22 +2,23 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ZodError } from "zod";
-import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest, Surface, TrialGraduation } from "../domain/types.ts";
+import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, PostInsights, Profile, PublishRequest, Surface, TrialGraduation } from "../domain/types.ts";
 import {
   containerStatusSchema,
   errorSchema,
   idSchema,
   parseComment,
+  parseBreakdown,
   parseDaily,
+  parseExtraInsights,
   parsePage,
   parsePost,
   parsePostInsights,
   parseProfile,
-  parseReelInsights,
   refreshSchema,
   uploadContainerSchema,
 } from "./parse.ts";
-import type { AccountMetric, InstagramSource } from "./source.ts";
+import type { AccountMetric, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
 
 const HOST = "https://graph.instagram.com";
 const PROFILE_FIELDS =
@@ -27,8 +28,17 @@ const POST_FIELDS =
 const COMMENT_FIELDS = "id,text,username,timestamp,like_count,hidden,replies{id,text,username,timestamp}";
 const FULL_METRICS = "reach,views,saved,shares,total_interactions";
 const SAFE_METRICS = "reach,saved,total_interactions";
-// Asked separately: Meta marks these "in development", and a rejected one must not cost the views above.
-const REEL_METRICS = "reels_skip_rate,ig_reels_avg_watch_time";
+// Asked separately: Meta marks the reel ones "in development" and refuses follows on some posts,
+// and a rejected one must not cost the views above.
+const EXTRA_METRICS: Partial<Record<Surface, string>> = {
+  REELS: "reels_skip_rate,ig_reels_avg_watch_time,ig_reels_video_view_total_time",
+  FEED: "follows,profile_visits",
+};
+const DEMOGRAPHIC_METRICS: Record<Audience, string> = {
+  followers: "follower_demographics",
+  engaged: "engaged_audience_demographics",
+  reached: "reached_audience_demographics",
+};
 const POLL_ATTEMPTS = 60;
 const POLL_INTERVAL_MS = 5000;
 const DAY_MS = 86_400_000;
@@ -38,6 +48,8 @@ function reelAudience(shareToFeed: boolean, trial: TrialGraduation | null): Para
   if (trial) return { trial_params: JSON.stringify({ graduation_strategy: trial }) };
   return { share_to_feed: String(shareToFeed) };
 }
+
+const seconds = (at: Date): string => String(Math.floor(at.getTime() / 1000));
 
 export class InstagramError extends Error {
   readonly code: number | undefined;
@@ -83,7 +95,8 @@ export class GraphSource implements InstagramSource {
 
   async postInsights(postId: string, surface?: Surface): Promise<PostInsights> {
     const base = await this.baseInsights(postId);
-    return surface === "REELS" ? { ...base, ...(await this.reelInsights(postId)) } : base;
+    const extra = surface && EXTRA_METRICS[surface];
+    return extra ? { ...base, ...(await this.extraInsights(postId, extra)) } : base;
   }
 
   private baseInsights(postId: string): Promise<PostInsights> {
@@ -92,9 +105,9 @@ export class GraphSource implements InstagramSource {
     );
   }
 
-  /** Skip rate and watch time, or nothing when Instagram does not offer them for this reel. */
-  private reelInsights(postId: string): Promise<PostInsights> {
-    return this.insightsOr(postId, REEL_METRICS, parseReelInsights, async () => ({}));
+  /** The surface's extra metrics, or nothing when Instagram does not offer them for this post. */
+  private extraInsights(postId: string, metric: string): Promise<PostInsights> {
+    return this.insightsOr(postId, metric, parseExtraInsights, async () => ({}));
   }
 
   /** Insights for `metric`, or what `otherwise` gives when Instagram rejects the request. Other failures propagate. */
@@ -117,6 +130,16 @@ export class GraphSource implements InstagramSource {
     const since = String((today - days * DAY_MS) / 1000);
     const until = String(today / 1000);
     return this.parse(parseDaily, await this.get("me/insights", { metric, period: "day", since, until }));
+  }
+
+  async accountTotal(metric: TotalMetric, breakdown: TotalBreakdown, since: Date, until: Date): Promise<Breakdown> {
+    const params = { metric, breakdown, period: "day", metric_type: "total_value", since: seconds(since), until: seconds(until) };
+    return this.parse(parseBreakdown, await this.get("me/insights", params));
+  }
+
+  async demographics(audience: Audience, key: DemographicKey): Promise<Breakdown> {
+    const params = { metric: DEMOGRAPHIC_METRICS[audience], period: "lifetime", metric_type: "total_value", breakdown: key, timeframe: "this_month" };
+    return this.parse(parseBreakdown, await this.get("me/insights", params));
   }
 
   async comments(postId: string): Promise<Comment[]> {

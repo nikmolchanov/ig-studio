@@ -19,6 +19,38 @@ describe("DemoSource", () => {
     expect(posts[0]!.postedAt.getTime()).toBeLessThan(now.getTime());
   });
 
+  it("gives reels total watch time and feed posts follows and profile visits", async () => {
+    const demo = new DemoSource(now);
+    const posts = await demo.posts(36);
+    const reel = posts.find((p) => p.surface === "REELS")!;
+    const feed = posts.find((p) => p.surface === "FEED")!;
+    const r = await demo.postInsights(reel.id);
+    expect(r.totalWatchMs).toBe(r.avgWatchMs! * r.views!);
+    expect(r.follows).toBeUndefined();
+    const f = await demo.postInsights(feed.id);
+    expect(f.follows).toBeGreaterThanOrEqual(0);
+    expect(f.profileVisits).toBeGreaterThanOrEqual(f.follows!);
+    expect(f.totalWatchMs).toBeUndefined();
+  });
+
+  it("scales account totals with the period and varies them by day", async () => {
+    const demo = new DemoSource(now);
+    const day = (d: number) => new Date(Date.UTC(2026, 9, d));
+    const week = await demo.accountTotal("reach", "follow_type", day(1), day(8));
+    const month = await demo.accountTotal("reach", "follow_type", day(1), day(31));
+    expect(month.NON_FOLLOWER!).toBeGreaterThan(week.NON_FOLLOWER! * 2);
+    expect(week.NON_FOLLOWER!).toBeGreaterThan(week.FOLLOWER!);
+    const days = await Promise.all([1, 2, 3, 4, 5].map((d) => demo.accountTotal("follows_and_unfollows", "follow_type", day(d), day(d + 1))));
+    expect(new Set(days.map((d) => d.FOLLOWER)).size).toBeGreaterThan(1);
+    expect(await demo.accountTotal("reach", "media_product_type", day(1), day(31))).toHaveProperty("REEL");
+  });
+
+  it("has demographics for every audience and key", async () => {
+    const demo = new DemoSource(now);
+    for (const audience of ["followers", "engaged", "reached"] as const)
+      for (const key of ["age", "gender", "country", "city"] as const) expect(Object.keys(await demo.demographics(audience, key)).length).toBeGreaterThan(1);
+  });
+
   it("gives every post reach and a daily series of the requested length", async () => {
     const demo = new DemoSource(now);
     const [post] = await demo.posts(1);

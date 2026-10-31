@@ -45,7 +45,20 @@ export interface PostInsights {
   skipRate?: number;
   /** Reels only, often absent: average watch time. */
   avgWatchMs?: number;
+  /** Reels only: time the reel was played in total, replays included. */
+  totalWatchMs?: number;
+  /** Feed posts only: accounts that followed from this post. */
+  follows?: number;
+  /** Feed posts only: profile visits from this post. */
+  profileVisits?: number;
 }
+
+/** An account total split by one dimension, e.g. reach by FOLLOWER / NON_FOLLOWER. */
+export type Breakdown = Record<string, number>;
+
+/** Whose demographics: the followers, the accounts that engaged, or the accounts reached. */
+export type Audience = "followers" | "engaged" | "reached";
+export type DemographicKey = "age" | "gender" | "country" | "city";
 
 /** Views of one post at one moment, recorded by the app while it runs. */
 export interface ViewSnapshot {

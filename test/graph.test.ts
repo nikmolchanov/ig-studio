@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GraphSource, InstagramError } from "../src/instagram/graph.ts";
-import { parseReelInsights } from "../src/instagram/parse.ts";
+import { parseExtraInsights } from "../src/instagram/parse.ts";
 
 interface Call {
   method: string;
@@ -99,14 +99,39 @@ describe("GraphSource reading", () => {
   it("adds skip rate and watch time for a reel, asked separately and normalized", async () => {
     const { graph, calls } = source({
       [`GET ${G}/r/insights`]: (c) =>
-        c.url.searchParams.get("metric") === "reels_skip_rate,ig_reels_avg_watch_time"
-          ? { data: [{ name: "reels_skip_rate", values: [{ value: 85 }] }, { name: "ig_reels_avg_watch_time", values: [{ value: 3900 }] }] }
+        c.url.searchParams.get("metric") === "reels_skip_rate,ig_reels_avg_watch_time,ig_reels_video_view_total_time"
+          ? {
+              data: [
+                { name: "reels_skip_rate", values: [{ value: 85 }] },
+                { name: "ig_reels_avg_watch_time", values: [{ value: 3900 }] },
+                { name: "ig_reels_video_view_total_time", values: [{ value: 780000 }] },
+              ],
+            }
           : { data: [{ name: "views", values: [{ value: 202 }] }] },
     });
-    expect(await graph.postInsights("r", "REELS")).toEqual({ views: 202, skipRate: 0.85, avgWatchMs: 3900 });
+    expect(await graph.postInsights("r", "REELS")).toEqual({ views: 202, skipRate: 0.85, avgWatchMs: 3900, totalWatchMs: 780000 });
     expect(calls).toHaveLength(2);
-    expect(await graph.postInsights("r", "FEED")).toEqual({ views: 202 });
+    expect(await graph.postInsights("r")).toEqual({ views: 202 });
     expect(calls).toHaveLength(3);
+  });
+
+  it("adds follows and profile visits for a feed post, asked separately", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/f/insights`]: (c) =>
+        c.url.searchParams.get("metric") === "follows,profile_visits"
+          ? { data: [{ name: "follows", values: [{ value: 3 }] }, { name: "profile_visits", values: [{ value: 12 }] }] }
+          : { data: [{ name: "reach", values: [{ value: 400 }] }, { name: "follows", values: [{ value: 99 }] }] },
+    });
+    expect(await graph.postInsights("f", "FEED")).toEqual({ reach: 400, follows: 3, profileVisits: 12 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("keeps a feed post's insights when Instagram rejects follows and visits", async () => {
+    const { graph } = source({
+      [`GET ${G}/f/insights`]: (c) =>
+        c.url.searchParams.get("metric") === "follows,profile_visits" ? { error: { message: "not supported", code: 100 } } : { data: [{ name: "reach", values: [{ value: 400 }] }] },
+    });
+    expect(await graph.postInsights("f", "FEED")).toEqual({ reach: 400 });
   });
 
   it("keeps the views of a reel when Instagram rejects the reel metrics", async () => {
@@ -150,6 +175,62 @@ describe("GraphSource reading", () => {
     ]);
     expect(calls[0]!.url.searchParams.get("period")).toBe("day");
     expect(calls[0]!.url.searchParams.get("since")).toBe(String(Date.parse("2026-10-02T00:00:00Z") / 1000));
+  });
+
+  it("reads an account total split by a breakdown", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me/insights`]: () => ({
+        data: [
+          {
+            name: "reach",
+            period: "day",
+            total_value: {
+              value: 4972,
+              breakdowns: [{ dimension_keys: ["follow_type"], results: [{ dimension_values: ["FOLLOWER"], value: 124 }, { dimension_values: ["NON_FOLLOWER"], value: 4848 }] }],
+            },
+          },
+        ],
+      }),
+    });
+    const since = new Date("2026-10-01T00:00:00Z");
+    const until = new Date("2026-10-31T00:00:00Z");
+    expect(await graph.accountTotal("reach", "follow_type", since, until)).toEqual({ FOLLOWER: 124, NON_FOLLOWER: 4848 });
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({
+      metric: "reach",
+      breakdown: "follow_type",
+      period: "day",
+      metric_type: "total_value",
+      since: String(since.getTime() / 1000),
+      until: String(until.getTime() / 1000),
+    });
+  });
+
+  it("reads an empty breakdown as no values", async () => {
+    const { graph } = source({ [`GET ${G}/me/insights`]: () => ({ data: [{ name: "profile_links_taps", total_value: { value: 0 } }] }) });
+    expect(await graph.accountTotal("profile_links_taps", "contact_button_type", new Date(0), new Date(86_400_000))).toEqual({});
+    const bare = source({ [`GET ${G}/me/insights`]: () => ({ data: [{ name: "reach" }] }) });
+    expect(await bare.graph.accountTotal("reach", "follow_type", new Date(0), new Date(86_400_000))).toEqual({});
+    const empty = source({ [`GET ${G}/me/insights`]: () => ({ data: [] }) });
+    expect(await empty.graph.accountTotal("reach", "media_product_type", new Date(0), new Date(86_400_000))).toEqual({});
+  });
+
+  it("reads each audience's demographics for this month", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me/insights`]: () => ({
+        data: [{ name: "x", total_value: { breakdowns: [{ results: [{ dimension_values: ["25-34"], value: 57 }, { dimension_values: ["35-44"], value: 20 }] }] } }],
+      }),
+    });
+    expect(await graph.demographics("followers", "age")).toEqual({ "25-34": 57, "35-44": 20 });
+    await graph.demographics("engaged", "city");
+    await graph.demographics("reached", "gender");
+    expect(calls.map((c) => c.url.searchParams.get("metric"))).toEqual(["follower_demographics", "engaged_audience_demographics", "reached_audience_demographics"]);
+    expect(Object.fromEntries(calls[1]!.url.searchParams)).toEqual({
+      metric: "engaged_audience_demographics",
+      period: "lifetime",
+      metric_type: "total_value",
+      breakdown: "city",
+      timeframe: "this_month",
+    });
   });
 
   it("reads comments with their replies", async () => {
@@ -381,18 +462,19 @@ it("names the container when Instagram sends an empty error status", async () =>
   await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "bad", () => {})).rejects.toThrow("Container bad: ERROR");
 });
 
-describe("parseReelInsights", () => {
+describe("parseExtraInsights", () => {
   it("prefers a total of zero, reads a total without values and ignores other metrics", () => {
     expect(
-      parseReelInsights({
+      parseExtraInsights({
         data: [
           { name: "reels_skip_rate", total_value: { value: 0 }, values: [{ value: 50 }] },
           { name: "ig_reels_avg_watch_time", total_value: { value: 4000 }, values: [] },
           { name: "views", values: [{ value: 9 }] },
           { name: "reels_skip_rate", values: [] },
+          { name: "profile_visits", values: [{ value: 0 }] },
         ],
       }),
-    ).toEqual({ skipRate: 0, avgWatchMs: 4000 });
+    ).toEqual({ skipRate: 0, avgWatchMs: 4000, profileVisits: 0 });
   });
 });
 

@@ -16,6 +16,9 @@ it("produces the same demo account every time", async () => {
     followers: await demo.accountDaily("follower_count", 5),
     threads: threads.map((t) => t.map((c) => [c.id, c.author, c.text, c.postedAt.toISOString(), c.likes])),
     missing: await demo.postInsights("nope"),
+    reachSplit: await demo.accountTotal("reach", "follow_type", new Date("2026-09-27T00:00:00Z"), now),
+    followsOneDay: await demo.accountTotal("follows_and_unfollows", "follow_type", new Date("2026-10-26T00:00:00Z"), new Date("2026-10-27T00:00:00Z")),
+    ages: await demo.demographics("engaged", "age"),
   }).toMatchSnapshot();
 });
 

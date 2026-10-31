@@ -954,7 +954,438 @@ async function trialsPage() {
   return container;
 }
 
-const PAGES = { overview: overviewPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
+// ---------- analytics ----------
+
+const ANALYTICS_TABS = { growth: "Рост", content: "Контент", reels: "Рилсы", posts: "Посты", audience: "Аудитория", timing: "Время", reach: "Охват" };
+const RANGE_OPTIONS = { 7: "7 дн.", 14: "14 дн.", 30: "30 дн.", 90: "90 дн." };
+const REACH_TYPES = { REEL: "Рилсы", CAROUSEL_CONTAINER: "Карусели", POST: "Фото", STORY: "Сторис", AD: "Реклама", IGTV: "Видео" };
+const CONTACT_BUTTONS = { EMAIL: "Почта", CALL: "Звонок", TEXT: "Сообщение", DIRECTION: "Маршрут", BOOK_NOW: "Запись", INSTANT_EXPERIENCE: "Мгновенный опыт", UNDEFINED: "Другое" };
+const GENDER_LABELS = { F: "Женщины", M: "Мужчины" };
+const AUDIENCE_LABELS = { followers: "Подписчики", reached: "Охват", engaged: "Вовлечённые" };
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+state.analytics = { tab: "growth", days: 30 };
+
+const compact = (n) => (n == null ? "—" : Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 }).format(n));
+const signed = (n) => (n > 0 ? `+${num(n)}` : num(n));
+const signedPct = (x) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(2)}%`;
+const pct0 = (x) => (x == null ? "—" : x > 0 && x < 0.01 ? `${(x * 100).toFixed(1)}%` : `${Math.round(x * 100)}%`);
+const pct2 = (x) => (x == null ? "—" : `${(x * 100).toFixed(2)}%`);
+const times = (x) => (x == null ? "—" : `${x.toFixed(1)}×`);
+const shortDate = (iso) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+const kindIcon = (r) => (r.surface === "REELS" ? "▷" : r.kind === "CAROUSEL_ALBUM" ? "▤" : "▢");
+const total = (values) => values.reduce((s, v) => s + v, 0);
+
+function duration(ms) {
+  if (ms == null) return "—";
+  if (ms >= 3_600_000) return `${(ms / 3_600_000).toFixed(1)} ч`;
+  if (ms >= 60_000) return `${Math.round(ms / 60_000)} мин`;
+  return `${(ms / 1000).toFixed(1)} с`;
+}
+
+function countryName(code) {
+  try {
+    return new Intl.DisplayNames(["ru"], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+const cityName = (key) => key.split(",")[0];
+
+function svg(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...children);
+  return el;
+}
+
+function segmented(options, current, onPick) {
+  return h(
+    "div",
+    { class: "seg", role: "tablist" },
+    Object.entries(options).map(([value, label]) => {
+      const active = value === String(current);
+      return h("button", { class: active ? "active" : "", role: "tab", "aria-selected": String(active), onclick: () => onPick(value) }, label);
+    }),
+  );
+}
+
+function card(title, subtitle, ...body) {
+  return h("div", { class: "panel" }, h("div", { class: "card-head" }, h("strong", {}, title), subtitle ? h("div", { class: "muted small" }, subtitle) : null), ...body);
+}
+
+function stat(label, value, note) {
+  return h("div", { class: "panel stat" }, h("div", { class: "label" }, label), h("div", { class: "big" }, value), note ? h("div", { class: "muted small" }, note) : null);
+}
+
+const note = (text) => h("p", { class: "muted small" }, text);
+
+/** First, middle and last dates under a chart. */
+function axis(series) {
+  const mid = series[Math.floor(series.length / 2)];
+  return h("div", { class: "row spread muted small" }, [series[0], mid, series.at(-1)].map((d) => h("span", {}, shortDate(d.date))));
+}
+
+function lineChart(series) {
+  if (series.length < 2) return note("Пока мало точек для графика: приложение копит историю подписчиков, пока работает.");
+  const W = 600;
+  const H = 160;
+  const values = series.map((d) => d.value);
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  if (lo === hi) [lo, hi] = [lo - 1, hi + 1];
+  const x = (i) => (i / (series.length - 1)) * W;
+  const y = (v) => H - 6 - ((v - lo) / (hi - lo)) * (H - 12);
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart line", preserveAspectRatio: "none" });
+  chart.append(svg("polyline", { points: series.map((d, i) => `${x(i).toFixed(1)},${y(d.value).toFixed(1)}`).join(" "), "vector-effect": "non-scaling-stroke" }));
+  const step = W / series.length;
+  series.forEach((d, i) => chart.append(svg("rect", { class: "hit", x: x(i) - step / 2, y: 0, width: step, height: H }, svg("title", {}, `${shortDate(d.date)}: ${num(d.value)}`))));
+  return h("div", {}, h("div", { class: "row spread muted small" }, h("span", {}, `от ${num(lo)}`), h("span", {}, `до ${num(hi)}`)), chart, axis(series));
+}
+
+/** Bars up from zero for growth, down for loss. */
+function divergingBars(series) {
+  if (!series.length) return note("Instagram не вернул данных за период.");
+  const W = 600;
+  const H = 140;
+  const max = Math.max(1, ...series.map((d) => Math.abs(d.value)));
+  const hasLoss = series.some((d) => d.value < 0);
+  const zero = hasLoss ? H / 2 : H;
+  const room = zero - 2;
+  const barW = W / series.length;
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart bars", preserveAspectRatio: "none" }, svg("line", { class: "zero", x1: 0, x2: W, y1: zero, y2: zero }));
+  series.forEach((d, i) => {
+    const height = Math.max(1, (Math.abs(d.value) / max) * room);
+    const attrs = { x: i * barW + 1, width: Math.max(1, barW - 2), y: d.value >= 0 ? zero - height : zero, height, rx: 2, class: d.value >= 0 ? "up" : "down" };
+    chart.append(svg("rect", attrs, svg("title", {}, `${shortDate(d.date)}: ${signed(d.value)}`)));
+  });
+  return h("div", {}, chart, axis(series));
+}
+
+function postLink(r, max = 46) {
+  return h("a", { href: r.permalink, target: "_blank", rel: "noopener", title: firstLine(r.caption, 300) }, firstLine(r.caption, max));
+}
+
+/** Posts ranked by one value, each with a bar. */
+function rankList(rows, key, format, empty = "Нет данных за период.") {
+  if (!rows.length) return note(empty);
+  const max = Math.max(...rows.map((r) => Math.abs(r[key]))) || 1;
+  return h(
+    "div",
+    { class: "rank" },
+    rows.map((r) =>
+      h(
+        "div",
+        { class: "rank-row" },
+        h("span", { class: "muted" }, kindIcon(r)),
+        postLink(r),
+        h("span", { class: "num" }, format(r[key])),
+        h("div", { class: "track" }, h("div", { class: "fill", style: `width:${((Math.abs(r[key]) / max) * 100).toFixed(1)}%` })),
+      ),
+    ),
+  );
+}
+
+const PAGE_ROWS = 10;
+
+/** A post table sorted by a numeric column; clicking a header sorts by it, again flips the order. */
+function sortableTable(rows, columns, initial) {
+  if (!rows.length) return note("Нет публикаций за период.");
+  let key = initial;
+  let desc = true;
+  let all = false;
+  const wrap = h("div", { class: "table-wrap" });
+  const valueOf = (r) => r[key] ?? -Infinity;
+  const render = () => {
+    const sorted = [...rows].sort((a, b) => (valueOf(a) === valueOf(b) ? 0 : (valueOf(a) < valueOf(b) ? 1 : -1) * (desc ? 1 : -1)));
+    const head = columns.map((c) =>
+      h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => { desc = c.key === key ? !desc : true; key = c.key; render(); } }, c.label, c.key === key ? (desc ? " ▼" : " ▲") : ""),
+    );
+    const body = (all ? sorted : sorted.slice(0, PAGE_ROWS)).map((r) =>
+      h("tr", {}, h("td", { class: "post-cell" }, postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)}`)), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
+    );
+    const more = rows.length > PAGE_ROWS ? h("button", { class: "tag-action plain", onclick: () => { all = !all; render(); } }, all ? "Свернуть" : `Показать все (${rows.length})`) : null;
+    wrap.replaceChildren(...[h("table", {}, h("tr", {}, h("th", {}, "Публикация"), head), body), more].filter(Boolean));
+  };
+  render();
+  return wrap;
+}
+
+const col = (key, label, format = num) => ({ key, label, format });
+
+function legend() {
+  return h("div", { class: "legend muted small" }, Object.entries(AUDIENCE_LABELS).map(([k, label]) => h("span", {}, h("i", { class: `swatch ${k}` }), label)));
+}
+
+/** Each key's share in the three audiences, as three bars. */
+function shareTable(rows, label) {
+  if (!rows.length || rows.every((r) => r.followers == null && r.reached == null && r.engaged == null)) return note("Instagram не отдал эти данные.");
+  const max = Math.max(0.01, ...rows.flatMap((r) => Object.keys(AUDIENCE_LABELS).map((a) => r[a] ?? 0)));
+  return h(
+    "div",
+    { class: "shares" },
+    legend(),
+    rows.map((r) =>
+      h(
+        "div",
+        { class: "share-row" },
+        h("span", { class: "share-key" }, label(r.key)),
+        h(
+          "div",
+          { class: "share-bars" },
+          Object.keys(AUDIENCE_LABELS).map((a) =>
+            h("div", { class: `share-bar ${a}` }, h("div", { class: "track" }, h("div", { class: "fill", style: `width:${(((r[a] ?? 0) / max) * 100).toFixed(1)}%` })), h("span", { class: "num small" }, pct0(r[a]))),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Weekday × hour grid of median engagement, Monday first. */
+function heatmap(slots) {
+  if (!slots.length) return note("Недостаточно данных об охвате за период.");
+  const best = Math.max(...slots.map((s) => s.score), 0.0001);
+  const at = new Map(slots.map((s) => [`${s.weekday}:${s.hour}`, s]));
+  const hours = Array.from({ length: 24 }, (_, hr) => hr);
+  const header = h("div", { class: "heat-row" }, h("span", {}), hours.map((hr) => h("span", { class: "heat-hour muted" }, hr % 3 === 0 ? String(hr) : "")));
+  const rows = [1, 2, 3, 4, 5, 6, 0].map((day) =>
+    h(
+      "div",
+      { class: "heat-row" },
+      h("span", { class: "heat-day muted" }, WEEKDAYS[day]),
+      hours.map((hr) => {
+        const s = at.get(`${day}:${hr}`);
+        if (!s) return h("span", { class: "heat-cell" });
+        const title = `${WEEKDAYS[day]}, ${String(hr).padStart(2, "0")}:00 — ${pct(s.score)}, публикаций: ${s.posts}`;
+        return h("span", { class: "heat-cell on", style: `--a:${(0.15 + (0.85 * s.score) / best).toFixed(2)}`, title });
+      }),
+    ),
+  );
+  return h("div", { class: "heat" }, header, rows);
+}
+
+// ---------- analytics tabs ----------
+
+function velocityBlock(v) {
+  if (!v) return note("Нужна хотя бы неделя данных об отписках.");
+  const trend = v.accelerating == null ? null : h("span", { class: `tag ${v.accelerating ? "good" : "bad"}` }, v.accelerating ? "▲ ускоряется" : "▼ замедляется");
+  return h("div", {}, h("div", { class: "row" }, h("span", { class: "big" }, signedPct(v.thisWeek)), trend), v.priorWeeks == null ? note("Это первая неделя: сравнивать пока не с чем.") : note(`эта неделя против средней прошлой: ${signedPct(v.priorWeeks)}`));
+}
+
+function followsBlock(days) {
+  const follows = total(days.map((d) => d.follows));
+  const known = days.length > 0 && days.every((d) => d.unfollows != null);
+  const unfollows = known ? total(days.map((d) => d.unfollows)) : null;
+  return h(
+    "div",
+    {},
+    h("div", { class: "grid pair" }, h("div", {}, h("div", { class: "muted small" }, "Подписки"), h("div", { class: "big" }, num(follows))), h("div", {}, h("div", { class: "muted small" }, "Отписки"), h("div", { class: "big" }, num(unfollows)))),
+    note(known ? `Итого за период: ${signed(follows - unfollows)}.` : "Отписки Instagram отдаёт только аккаунтам от 100 подписчиков."),
+  );
+}
+
+function tapsBlock(taps) {
+  if (!taps) return note("Instagram не отдал эти данные.");
+  const used = Object.entries(taps).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  if (!used.length) return h("div", {}, h("p", {}, "Нажатий на кнопки контактов за период нет."), note("У авторов эти кнопки нажимают редко: это настоящий сигнал, а не пропуск в данных."));
+  return h("table", {}, used.map(([type, n]) => h("tr", {}, h("td", {}, CONTACT_BUTTONS[type] ?? type), h("td", { class: "num" }, num(n)))));
+}
+
+function growthView(d) {
+  const known = d.days.length > 0 && d.days.every((x) => x.unfollows != null);
+  const net = d.days.map((x) => ({ date: x.date, value: x.follows - (x.unfollows ?? 0) }));
+  return h(
+    "div",
+    { class: "stack-lg" },
+    card(
+      "Подписчики со временем",
+      `сейчас ${num(d.followers)}`,
+      lineChart(d.series),
+      note(known ? "Instagram подтверждает подписки и отписки за день с задержкой, поэтому последние дни могут дополниться." : "Без отписок график строится по числу подписчиков, которое приложение записывает само при каждом открытии «Обзора»."),
+    ),
+    h(
+      "div",
+      { class: "grid two" },
+      card(known ? "Чистый прирост по дням" : "Новые подписки по дням", known ? "подписки минус отписки" : "только подписки: отписок Instagram не отдал", divergingBars(net)),
+      card("Скорость роста", "чистый прирост за последние 7 дней в % от подписчиков", velocityBlock(d.velocity)),
+    ),
+    h(
+      "div",
+      { class: "grid two" },
+      card("Подписки и отписки", "валовые числа показывают отток, который прячет чистый прирост", followsBlock(d.days)),
+      card("Нажатия на кнопки контактов", "по типу кнопки", tapsBlock(d.taps)),
+    ),
+  );
+}
+
+const CONTENT_COLUMNS = [col("reach", "Охват"), col("views", "Просм."), col("likes", "Лайки"), col("comments", "Комм."), col("saves", "Сохр."), col("shares", "Репосты"), col("er", "ER", pct)];
+
+function contentView(d) {
+  return h(
+    "div",
+    { class: "stack-lg" },
+    card("Все публикации", "рилсы, карусели и фото · нажмите на столбец, чтобы отсортировать", sortableTable(d.rows, CONTENT_COLUMNS, "reach"), note(`${d.rows.length} публ. · без trial-рилсов · ER = (лайки + комментарии + сохранения + репосты) ÷ охват`)),
+    h(
+      "div",
+      { class: "grid halves" },
+      card("ER по охвату", "вовлечение на охват: вирусные посты не штрафуются", rankList(d.topEr, "er", pct)),
+      card("Репосты к охвату", "доля репостов — самый сильный сигнал распространения", rankList(d.topShares, "shareRate", pct)),
+      card("Сохранения к охвату", "к чему аудитория возвращается", rankList(d.topSaves, "saveRate", pct)),
+      card(
+        "Что разобрать",
+        "самый низкий ER за период: из этих постов можно извлечь урок",
+        rankList(d.weakest, "er", pct),
+        h("button", { onclick: () => openStudio("ig-audit", `Разбери мои самые слабые публикации за ${state.analytics.days} дней: почему они не сработали и что поменять.\n\n${d.weakest.map((r) => `- ${r.permalink} (ER ${pct(r.er)})`).join("\n")}`) }, "Разобрать с ig-audit"),
+      ),
+    ),
+  );
+}
+
+const REEL_COLUMNS = [col("views", "Просм."), col("saveRate", "Сохранения", pct), col("shareRate", "Репосты", pct), col("skipRate", "Skip rate", pct0), col("avgWatchMs", "Ср. просмотр", duration), col("rewatch", "Пересмотры", times)];
+
+function reelsView(d) {
+  const s = d.summary;
+  return h(
+    "div",
+    { class: "stack-lg" },
+    h(
+      "div",
+      { class: "grid kpis" },
+      stat("Среднее время просмотра", duration(s.avgWatchMs), `лучший рилс ${duration(s.bestAvgWatchMs)}`),
+      stat("Пересмотры", times(s.rewatch), "просмотры ÷ охват · больше 1× — смотрят повторно"),
+      stat("Общее время просмотра", duration(s.totalWatchMs), `топ-рилс ${duration(s.topWatchMs)} · с повторами`),
+      stat("Средний skip rate", pct0(s.skipRate), "меньше — сильнее хук"),
+    ),
+    h(
+      "div",
+      { class: "grid two" },
+      card("Пересмотры по рилсам", "просмотры ÷ охват: как часто рилс смотрят повторно", rankList(d.rewatch, "rewatch", times)),
+      card("Сильнейшие хуки", "доля зрителей, пролиставших в первые 3 секунды, — самые низкие сверху", rankList(d.hooks, "skipRate", pct0, "Instagram не отдал skip rate за период."), s.skipRate == null ? null : note(`В среднем по аккаунту ${pct0(s.skipRate)}.`)),
+    ),
+    card("Сохранения, репосты и пропуски", "рычаги, которые сильнее всего влияют на распространение рилсов", sortableTable(d.rows, REEL_COLUMNS, "views")),
+  );
+}
+
+const STATIC_COLUMNS = [col("reach", "Охват"), col("views", "Просм."), col("likes", "Лайки"), col("saves", "Сохр."), col("shares", "Репосты"), col("follows", "Подписки"), col("profileVisits", "Визиты"), col("er", "ER", pct)];
+const FORMAT_LABELS = { CAROUSEL_ALBUM: "▤ Карусели", IMAGE: "▢ Фото" };
+
+function postsView(d) {
+  const s = d.summary;
+  return h(
+    "div",
+    { class: "stack-lg" },
+    h(
+      "div",
+      { class: "grid kpis" },
+      stat("Фото и карусели", num(s.count), "за период"),
+      stat("Средний ER", pct(s.er), "взаимодействия ÷ охват"),
+      stat("Конверсия в подписки", pct2(s.followRate), `${num(s.follows)} подписок · подписки ÷ охват`),
+      stat("Переходы в профиль", pct(s.visitRate), "визиты ÷ охват"),
+    ),
+    card(
+      "Фото и карусели",
+      "статичные посты — формат, который приводит подписки и визиты в профиль",
+      sortableTable(d.rows, STATIC_COLUMNS, "reach"),
+      note("Карусель Instagram считает целиком, без разбивки по слайдам. Подписки и визиты есть только у постов в ленте, у рилсов их нет."),
+    ),
+    h(
+      "div",
+      { class: "grid two" },
+      card("Магниты сохранений", "доля сохранений: что аудитория откладывает на потом", rankList(d.saves, "saveRate", pct)),
+      card("Конверсия в подписки", "подписки ÷ охват: какие посты превращают зрителей в подписчиков", rankList(d.converters, "followRate", pct2, "Подписок с постов за период пока нет.")),
+    ),
+    card(
+      "Фото против каруселей",
+      "как два статичных формата работают у вас",
+      h("table", {}, h("tr", {}, h("th", {}, "Формат"), h("th", { class: "num" }, "Постов"), h("th", { class: "num" }, "Средний ER"), h("th", { class: "num" }, "Сохранения")), d.formats.map((f) => h("tr", {}, h("td", {}, FORMAT_LABELS[f.kind]), h("td", { class: "num" }, f.posts), h("td", { class: "num" }, pct(f.er)), h("td", { class: "num" }, pct(f.saveRate))))),
+    ),
+  );
+}
+
+function audienceView(d) {
+  return h(
+    "div",
+    { class: "stack-lg" },
+    card(
+      "Что говорит аудитория",
+      "где охват и вовлечение расходятся с базой подписчиков",
+      d.takeaways.length ? h("ul", { class: "takeaways" }, d.takeaways.map((t) => h("li", {}, t))) : note("Явных расхождений нет, или Instagram не отдал демографию: она доступна аккаунтам от 100 подписчиков."),
+    ),
+    card("Возраст", "доля каждой возрастной группы в трёх аудиториях", shareTable(d.age, (k) => k), note("Подписчики — ваша база · Охват — кто видел контент · Вовлечённые — кто лайкал, сохранял, комментировал или репостил.")),
+    card("Пол", "в каждой аудитории", shareTable(d.gender, (k) => GENDER_LABELS[k] ?? k)),
+    h("div", { class: "grid two" }, card("Страны", "где живёт каждая аудитория", shareTable(d.country, countryName)), card("Города", "крупнейшие города в сравнении", shareTable(d.city, cityName))),
+  );
+}
+
+function timingView(d) {
+  return h(
+    "div",
+    { class: "stack-lg" },
+    card("Когда публиковать", "медианная вовлечённость публикаций по дню недели и часу, по местному времени; темнее — лучше", heatmap(d.slots)),
+    h("div", { class: "row spread" }, h("strong", {}, "Лучшие слоты"), h("button", { onclick: () => openStudio("ig-plan", "Составь план публикаций на следующую неделю с учётом моего лучшего времени.") }, "План недели с ig-plan")),
+    bestTimesPanel(d.slots.slice(0, 8)),
+  );
+}
+
+function splitBlock(s) {
+  if (!s || s.nonFollowerShare == null) return note("Instagram не отдал разбивку охвата.");
+  const share = s.nonFollowerShare;
+  return h(
+    "div",
+    {},
+    h("div", { class: "row" }, h("span", { class: "big" }, pct0(share)), h("span", { class: "muted" }, "не подписчики")),
+    h("div", { class: "split-bar" }, h("div", { class: "fill", style: `width:${(share * 100).toFixed(1)}%` })),
+    h("div", { class: "row spread small" }, h("span", {}, `Не подписчики ${num(s.nonFollowers)}`), h("span", { class: "muted" }, `Подписчики ${num(s.followers)}`)),
+    note(share >= 0.5 ? `${pct0(share)} охвата — люди, которые на вас не подписаны: рекомендации работают как двигатель роста.` : "Большая часть охвата — подписчики: рекомендации пока приводят мало новых людей."),
+  );
+}
+
+function typeBars(list) {
+  if (!list) return note("Instagram не отдал разбивку охвата.");
+  if (!list.length) return note("Охвата за период нет.");
+  const max = list[0].reach;
+  return h("div", { class: "rank" }, list.map((t) => h("div", { class: "rank-row plain" }, h("span", {}, REACH_TYPES[t.type] ?? t.type), h("span", { class: "num" }, compact(t.reach)), h("div", { class: "track" }, h("div", { class: "fill", style: `width:${((t.reach / max) * 100).toFixed(1)}%` })))));
+}
+
+function reachView(d) {
+  return h(
+    "div",
+    { class: "stack-lg" },
+    h("div", { class: "grid two" }, card("Подписчики и новые люди", "сколько охвата приходит из рекомендаций", splitBlock(d.split)), card("Охват по форматам", "какие форматы приносят охват", typeBars(d.byType))),
+    barChart(d.daily, "Охват аккаунта по дням"),
+  );
+}
+
+const ANALYTICS_VIEWS = { growth: growthView, content: contentView, reels: reelsView, posts: postsView, audience: audienceView, timing: timingView, reach: reachView };
+
+async function analyticsPage() {
+  const controls = h("div", { class: "stack" });
+  const body = h("div", { class: "analytics-body" }, h("p", { class: "muted" }, "Загрузка…"));
+  async function load() {
+    const { tab, days } = state.analytics;
+    const range = tab === "audience"
+      ? note("Демография — за текущий месяц: другого периода Instagram для неё не даёт.")
+      : h("div", { class: "row" }, h("span", { class: "muted small" }, "Период"), segmented(RANGE_OPTIONS, days, (v) => { state.analytics.days = Number(v); load(); }));
+    controls.replaceChildren(segmented(ANALYTICS_TABS, tab, (t) => { state.analytics.tab = t; load(); }), range);
+    body.classList.add("loading");
+    try {
+      const data = await api(`/api/analytics/${tab}?days=${days}`);
+      if (state.analytics.tab !== tab || state.analytics.days !== days) return;
+      const capped = data.windowDays && data.windowDays < data.range ? note(`Instagram отдаёт данные аккаунта максимум за ${data.windowDays} дней — показаны последние ${data.windowDays}.`) : null;
+      body.replaceChildren(...[capped, ANALYTICS_VIEWS[tab](data)].filter(Boolean));
+    } catch (e) {
+      body.replaceChildren(errorBox(e));
+    } finally {
+      body.classList.remove("loading");
+    }
+  }
+  load();
+  return h("div", {}, h("h1", {}, "Аналитика"), h("p", { class: "muted lead" }, "Что работает, что нет и что делать дальше."), controls, body);
+}
+
+const PAGES = { overview: overviewPage, analytics: analyticsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");

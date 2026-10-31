@@ -1,6 +1,6 @@
 // Instagram responses are parsed here, once, where they enter the app.
 import { z } from "zod";
-import type { Comment, DailyValue, Post, PostInsights, Profile } from "../domain/types.ts";
+import type { Breakdown, Comment, DailyValue, Post, PostInsights, Profile } from "../domain/types.ts";
 
 const profileSchema = z.object({
   user_id: z.union([z.string(), z.number()]).transform(String),
@@ -97,20 +97,47 @@ export function parsePostInsights(raw: unknown): PostInsights {
   return insights;
 }
 
-/** Reel-only metrics, normalized: skip rate from percent to 0..1, watch time in milliseconds. */
-const REEL_KEYS: Record<string, [keyof PostInsights, number]> = {
+/**
+ * Metrics asked apart from the base set, because Instagram may refuse them for a post:
+ * reels' skip rate (percent → 0..1) and watch times (ms), feed posts' follows and profile visits.
+ */
+const EXTRA_KEYS: Record<string, [keyof PostInsights, number]> = {
   reels_skip_rate: ["skipRate", 0.01],
   ig_reels_avg_watch_time: ["avgWatchMs", 1],
+  ig_reels_video_view_total_time: ["totalWatchMs", 1],
+  follows: ["follows", 1],
+  profile_visits: ["profileVisits", 1],
 };
 
-export function parseReelInsights(raw: unknown): PostInsights {
+export function parseExtraInsights(raw: unknown): PostInsights {
   const insights: PostInsights = {};
   for (const m of insightsSchema.parse(raw).data) {
     const value = m.total_value?.value ?? m.values[0]?.value;
-    const entry = REEL_KEYS[m.name];
+    const entry = EXTRA_KEYS[m.name];
     if (entry && value !== undefined) insights[entry[0]] = value * entry[1];
   }
   return insights;
+}
+
+const breakdownSchema = z.object({
+  data: z.array(
+    z.object({
+      total_value: z
+        .object({
+          breakdowns: z
+            .array(z.object({ results: z.array(z.object({ dimension_values: z.array(z.string()).min(1), value: z.number() })).default([]) }))
+            .default([]),
+        })
+        .optional(),
+    }),
+  ),
+});
+
+/** A total_value insight split by one breakdown, as { dimension value: count }. */
+export function parseBreakdown(raw: unknown): Breakdown {
+  const [metric] = breakdownSchema.parse(raw).data;
+  const results = metric?.total_value?.breakdowns[0]?.results ?? [];
+  return Object.fromEntries(results.map((r) => [r.dimension_values[0]!, r.value]));
 }
 
 export function parseDaily(raw: unknown): DailyValue[] {

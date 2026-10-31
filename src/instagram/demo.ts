@@ -1,6 +1,6 @@
 // Deterministic fake account, used when no access token is configured.
-import type { Comment, DailyValue, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
-import type { AccountMetric, InstagramSource } from "./source.ts";
+import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
+import type { AccountMetric, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
 
 const DAY_MS = 86_400_000;
 const POST_COUNT = 36;
@@ -14,6 +14,35 @@ const TOPICS = [
 ];
 const COMMENTERS = ["anna.creates", "max_films", "olga.smm", "dima.reels", "kate_design"];
 const COMMENT_TEXTS = ["А как вы это сняли?", "Сохранила, спасибо!", "КОД", "Сколько стоит консультация?", "🔥🔥🔥"];
+/** Per-day rates of the account totals; a period's total is the rate times its days, give or take 40%. */
+const DAILY_TOTALS: Record<string, Breakdown> = {
+  "reach:follow_type": { FOLLOWER: 45, NON_FOLLOWER: 820 },
+  "reach:media_product_type": { REEL: 760, CAROUSEL_CONTAINER: 70, STORY: 30, POST: 9 },
+  "follows_and_unfollows:follow_type": { FOLLOWER: 9, NON_FOLLOWER: 4 },
+  "profile_links_taps:contact_button_type": { EMAIL: 0.2, CALL: 0.1 },
+};
+const DEMOGRAPHICS: Record<DemographicKey, Record<Audience, Breakdown>> = {
+  age: {
+    followers: { "13-17": 1, "18-24": 14, "25-34": 52, "35-44": 21, "45-54": 8, "55-64": 3, "65+": 1 },
+    reached: { "13-17": 3, "18-24": 24, "25-34": 41, "35-44": 19, "45-54": 9, "55-64": 3, "65+": 1 },
+    engaged: { "13-17": 2, "18-24": 16, "25-34": 44, "35-44": 27, "45-54": 8, "55-64": 2, "65+": 1 },
+  },
+  gender: {
+    followers: { F: 38, M: 60, U: 2 },
+    reached: { F: 45, M: 53, U: 2 },
+    engaged: { F: 55, M: 43, U: 2 },
+  },
+  country: {
+    followers: { RU: 40, BY: 18, KZ: 9, DE: 6, US: 5, IL: 4 },
+    reached: { RU: 31, BY: 9, KZ: 7, DE: 8, US: 12, IN: 9 },
+    engaged: { RU: 38, BY: 21, KZ: 8, DE: 7, US: 4, PL: 6 },
+  },
+  city: {
+    followers: { "Moscow, Moscow": 21, "Minsk, Minsk Region": 15, "Saint Petersburg, Saint Petersburg": 9, "Almaty, Almaty": 5, "Berlin, Berlin": 3 },
+    reached: { "Moscow, Moscow": 14, "Minsk, Minsk Region": 6, "Saint Petersburg, Saint Petersburg": 7, "Almaty, Almaty": 4, "Delhi, Delhi": 5 },
+    engaged: { "Moscow, Moscow": 18, "Minsk, Minsk Region": 24, "Saint Petersburg, Saint Petersburg": 8, "Almaty, Almaty": 4, "Berlin, Berlin": 3 },
+  },
+};
 
 /** Small seeded generator so the demo looks the same on every run. */
 function seeded(seed: number): () => number {
@@ -22,6 +51,26 @@ function seeded(seed: number): () => number {
     s = (s * 1664525 + 1013904223) % 4294967296;
     return s / 4294967296;
   };
+}
+
+type Draw = () => number;
+
+/**
+ * One post's insights. The draws keep their order (reach, views, saves, shares from `rand`; skip rate
+ * before watch time from `watch`; follows before visits from `feed`), so adding metrics moved no demo number.
+ */
+function demoInsights(reel: boolean, rand: Draw, watch: Draw, feed: Draw): PostInsights {
+  const reach = Math.round(800 + rand() * 6000 * (reel ? 1.6 : 1));
+  if (reel) {
+    const views = Math.round(reach * (1.2 + rand()));
+    const skipRate = Math.round((0.35 + watch() * 0.45) * 100) / 100;
+    const avgWatchMs = Math.round(3000 + watch() * 9000);
+    const [saved, shares] = [Math.round(reach * 0.02 * rand()), Math.round(reach * 0.01 * rand())];
+    return { reach, views, saved, shares, skipRate, avgWatchMs, totalWatchMs: avgWatchMs * views };
+  }
+  const follows = Math.round(reach * 0.004 * feed());
+  const [saved, shares] = [Math.round(reach * 0.02 * rand()), Math.round(reach * 0.01 * rand())];
+  return { reach, views: undefined, saved, shares, follows, profileVisits: follows + Math.round(reach * 0.02 * feed()) };
 }
 
 export class DemoSource implements InstagramSource {
@@ -35,22 +84,18 @@ export class DemoSource implements InstagramSource {
   constructor(now = new Date()) {
     this.now = now;
     const rand = seeded(42);
-    // A separate stream, so adding reel metrics left every other demo number as it was.
+    // Separate streams, so adding reel and feed metrics left every other demo number as it was.
     const watch = seeded(99);
+    const feed = seeded(123);
     this.allPosts = Array.from({ length: POST_COUNT }, (_, i) => {
       const id = `demo-${i + 1}`;
       const reel = i % 3 !== 2;
       const hour = [9, 12, 18, 20][i % 4]!;
       const day = new Date(now.getTime() - (i * 2 + 1) * DAY_MS);
       day.setHours(hour, 0, 0, 0);
-      const reach = Math.round(800 + rand() * 6000 * (reel ? 1.6 : 1));
-      this.insights.set(id, {
-        reach,
-        views: reel ? Math.round(reach * (1.2 + rand())) : undefined,
-        saved: Math.round(reach * 0.02 * rand()),
-        shares: Math.round(reach * 0.01 * rand()),
-        ...(reel ? { skipRate: Math.round((0.35 + watch() * 0.45) * 100) / 100, avgWatchMs: Math.round(3000 + watch() * 9000) } : {}),
-      });
+      const insights = demoInsights(reel, rand, watch, feed);
+      this.insights.set(id, insights);
+      const reach = insights.reach!;
       return {
         id,
         caption: `${TOPICS[i % TOPICS.length]}\n\nСохрани, чтобы не потерять.`,
@@ -98,6 +143,18 @@ export class DemoSource implements InstagramSource {
       date: new Date(today - (days - i) * DAY_MS).toISOString().slice(0, 10),
       value: metric === "reach" ? Math.round(3000 + rand() * 5000) : Math.round(10 + rand() * 40),
     }));
+  }
+
+  async accountTotal(metric: TotalMetric, breakdown: TotalBreakdown, since: Date, until: Date): Promise<Breakdown> {
+    const key = `${metric}:${breakdown}`;
+    const days = Math.max(1, Math.round((until.getTime() - since.getTime()) / DAY_MS));
+    const rand = seeded(Math.floor(since.getTime() / DAY_MS) * 31 + key.length);
+    const rates = DAILY_TOTALS[key] ?? {};
+    return Object.fromEntries(Object.entries(rates).map(([k, rate]) => [k, Math.round(rate * days * (0.6 + rand() * 0.8))]));
+  }
+
+  async demographics(audience: Audience, key: DemographicKey): Promise<Breakdown> {
+    return Object.fromEntries(Object.entries(DEMOGRAPHICS[key][audience]).map(([k, share]) => [k, share * 97]));
   }
 
   async comments(postId: string): Promise<Comment[]> {
