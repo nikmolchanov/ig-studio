@@ -3,6 +3,7 @@ import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, Po
 export type AccountMetric = "follower_count" | "reach";
 
 export interface IncomingMessage {
+  id: string;
   userId: string;
   text: string;
   at: Date;
@@ -35,7 +36,7 @@ export interface InstagramSource {
   /** Writes to a commenter in Direct as a private reply to their comment; returns their Direct id. */
   sendPrivateReply(commentId: string, text: string): Promise<string>;
   sendMessage(userId: string, text: string): Promise<void>;
-  /** Messages people wrote to the account after `since`; `ownId` is the account's own id, whose messages are left out. */
+  /** Messages people wrote to the account from `since` on; `ownId` is the account's own id, whose messages are left out. */
   incomingMessages(ownId: string, since: Date): Promise<IncomingMessage[]>;
   /** Whether the person follows the account; null when Instagram does not say. */
   followsMe(userId: string): Promise<boolean | null>;

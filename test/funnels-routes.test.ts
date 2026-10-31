@@ -60,13 +60,48 @@ describe("funnels in test mode", () => {
     const [first] = await contactsOf(app, id);
     await request(app).post(`/api/funnels/${id}/contacts/${first!.id}/simulate`).send({ follows: false }).expect(200);
     expect((await contactsOf(app, id)).find((c) => c.id === first!.id)).toMatchObject({ stage: "awaiting_follow" });
-    await request(app).post(`/api/funnels/${id}/contacts/${first!.id}/simulate`).send({ follows: true }).expect(200);
+    expect((await request(app).post(`/api/funnels/${id}/contacts/${first!.id}/simulate`).send({ follows: true }).expect(200)).body).toEqual({ ok: true });
     const done = (await contactsOf(app, id)).find((c) => c.id === first!.id)!;
     expect(done.stage).toBe("delivered");
     expect(done.events.map((e) => e.kind).slice(-4)).toEqual(["reply", "not_following", "reply", "delivered"]);
     expect(done.events.at(-1)!.text).toBe("Тест, не отправлено: Держи: https://example.com/guide");
     const listed = (await request(app).get("/api/funnels").expect(200)).body.funnels[0];
     expect(listed.stats).toMatchObject({ delivered: 1, replied: 1 });
+  });
+
+  it("picks one of the public answers at random", async () => {
+    const { app } = setup();
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"], publicReplies: ["А", "Б", "В"] }, mode: "test" }).expect(200)).body;
+    await request(app).post("/api/funnels/check").expect(200);
+    expect((await contactsOf(app, id))[0]!.events[1]).toMatchObject({ kind: "public_reply", text: "Тест, не отправлено: В" });
+  });
+
+  it("skips the account's own comments and, with several funnels, posts a funnel does not watch", async () => {
+    const { app } = setup();
+    const comment = (id: string, author: string) => ({ id, postId: "", author, text: "код", postedAt: clock, likes: 0, hidden: false, replies: [] });
+    vi.spyOn(DemoSource.prototype, "comments").mockImplementation(async (postId) => [comment(`${postId}-own`, "demo.creator"), comment(`${postId}-anna`, "anna")]);
+    const everywhere = (await request(app).post("/api/funnels").send({ config, mode: "test" }).expect(200)).body.id;
+    const one = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "test" }).expect(200)).body.id;
+    await request(app).post("/api/funnels/check").expect(200);
+    expect((await contactsOf(app, one)).map((c) => [c.username, c.events[0]!.text])).toEqual([["anna", "код"]]);
+    expect((await contactsOf(app, everywhere)).every((c) => c.username === "anna")).toBe(true);
+  });
+
+  it("checks right away on request, even just after a round", async () => {
+    const { app } = setup();
+    expect((await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "test" }).expect(200)).body).toEqual({ ok: true, id: expect.any(Number) });
+    await request(app).post("/api/funnels/check").expect(200);
+    const { id } = (await request(app).post("/api/funnels").send({ config, mode: "test" }).expect(200)).body;
+    const checked = (await request(app).post("/api/funnels/check").expect(200)).body;
+    expect(checked.caught).toBeGreaterThan(0);
+    expect(checked).toEqual({ ok: true, caught: (await contactsOf(app, id)).length });
+  });
+
+  it("refuses to simulate a reply of someone not in the funnel", async () => {
+    const { app } = setup();
+    const { id } = (await request(app).post("/api/funnels").send({ config, mode: "test" }).expect(200)).body;
+    await request(app).post(`/api/funnels/${id}/contacts/999/simulate`).send({ follows: true }).expect(400);
   });
 
   it("lists templates, keeps only active funnels working and watches only chosen posts", async () => {
@@ -101,8 +136,8 @@ describe("funnels in live mode", () => {
 
     clock = new Date(clock.getTime() + 120_000);
     vi.spyOn(DemoSource.prototype, "incomingMessages").mockResolvedValue([
-      { userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 1000) },
-      { userId: "someone-else", text: "привет", at: new Date(clock.getTime() - 1000) },
+      { id: "m1", userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 1000) },
+      { id: "m2", userId: "someone-else", text: "привет", at: new Date(clock.getTime() - 1000) },
     ]);
     expect(await engine.tick()).toBe(0);
     expect(follows).toHaveBeenCalledWith("demo-user-demo-2-c3");
@@ -115,19 +150,19 @@ describe("funnels in live mode", () => {
     const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200)).body;
     await request(app).post("/api/funnels/check").expect(200);
     const incoming = vi.spyOn(DemoSource.prototype, "incomingMessages");
-    const answer = (at: Date) => incoming.mockResolvedValueOnce([{ userId: "demo-user-demo-2-c3", text: "да", at }]);
+    const answer = (id: string, at: Date) => incoming.mockResolvedValueOnce([{ id, userId: "demo-user-demo-2-c3", text: "да", at }]);
 
     vi.spyOn(DemoSource.prototype, "followsMe").mockRejectedValueOnce(new Error("no profile access"));
     const message = vi.spyOn(DemoSource.prototype, "sendMessage").mockRejectedValueOnce(new Error("(#551) This person isn't available"));
     clock = new Date(clock.getTime() + 61_000);
-    answer(new Date(clock.getTime() - 1000));
+    answer("m1", new Date(clock.getTime() - 1000));
     await engine.tick();
     let [c] = await contactsOf(app, id);
     expect(c!.stage).toBe("dm_sent");
     expect(c!.events.slice(-2).map((e) => [e.kind, e.text])).toEqual([["reply", "да"], ["error", "(#551) This person isn't available"]]);
 
     clock = new Date(clock.getTime() + 61_000);
-    answer(new Date(clock.getTime() - 1000));
+    answer("m2", new Date(clock.getTime() - 1000));
     await engine.tick();
     [c] = await contactsOf(app, id);
     expect(c!.stage).toBe("delivered");
@@ -140,9 +175,76 @@ describe("funnels in live mode", () => {
     await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"], followGate: false }, mode: "live" }).expect(200);
     await request(app).post("/api/funnels/check").expect(200);
     clock = new Date(clock.getTime() + 61_000);
-    vi.spyOn(DemoSource.prototype, "incomingMessages").mockResolvedValueOnce([{ userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 1000) }]);
+    vi.spyOn(DemoSource.prototype, "incomingMessages").mockResolvedValueOnce([{ id: "m1", userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 1000) }]);
     await engine.tick();
     expect(follows).not.toHaveBeenCalled();
+  });
+
+  it("answers messages in the order they were written", async () => {
+    const { app, engine } = setup();
+    const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200)).body;
+    await request(app).post("/api/funnels/check").expect(200);
+    vi.spyOn(DemoSource.prototype, "followsMe").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    clock = new Date(clock.getTime() + 61_000);
+    vi.spyOn(DemoSource.prototype, "incomingMessages").mockResolvedValueOnce([
+      { id: "m2", userId: "demo-user-demo-2-c3", text: "подписался", at: new Date(clock.getTime() - 1000) },
+      { id: "m1", userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 2000) },
+    ]);
+    await engine.tick();
+    const [c] = await contactsOf(app, id);
+    expect(c!.events.slice(-4).map((e) => [e.kind, e.text])).toEqual([
+      ["reply", "да"],
+      ["not_following", "Подпишись и напиши ещё раз"],
+      ["reply", "подписался"],
+      ["delivered", "Держи: https://example.com/guide"],
+    ]);
+  });
+
+  it("reads Direct with an overlap, so a message written during a round is answered next time, and none twice", async () => {
+    const { app, engine } = setup();
+    const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200)).body;
+    await request(app).post("/api/funnels/check").expect(200);
+    vi.spyOn(DemoSource.prototype, "followsMe").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const incoming = vi.spyOn(DemoSource.prototype, "incomingMessages");
+    const yes = { id: "m1", userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() + 60_000) };
+
+    clock = new Date(clock.getTime() + 61_000);
+    const round = clock;
+    incoming.mockResolvedValueOnce([yes]);
+    await engine.tick();
+    clock = new Date(clock.getTime() + 61_000);
+    // Written while the last round was answering; Instagram dates it to the second.
+    incoming.mockResolvedValueOnce([{ id: "m2", userId: "demo-user-demo-2-c3", text: "подписался", at: new Date(round.getTime() + 500) }, yes]);
+    await engine.tick();
+    expect(incoming).toHaveBeenLastCalledWith("demo", new Date(round.getTime() - 5 * 60_000));
+    const [c] = await contactsOf(app, id);
+    expect(c!.events.slice(3).map((e) => e.kind)).toEqual(["reply", "not_following", "reply", "delivered"]);
+  });
+
+  it("reads the same messages again after Instagram failed to give them", async () => {
+    const { app, engine } = setup();
+    await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200);
+    await request(app).post("/api/funnels/check").expect(200);
+    const incoming = vi.spyOn(DemoSource.prototype, "incomingMessages").mockRejectedValueOnce(new Error("network"));
+    clock = new Date(clock.getTime() + 61_000);
+    await engine.tick();
+    clock = new Date(clock.getTime() + 61_000);
+    await engine.tick();
+    expect(incoming.mock.calls[1]![1]).toEqual(incoming.mock.calls[0]![1]);
+  });
+
+  it("leaves alone people of a funnel that is no longer live", async () => {
+    const { app, engine } = setup();
+    const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200)).body;
+    await request(app).post("/api/funnels/check").expect(200);
+    await request(app).put(`/api/funnels/${id}`).send({ mode: "test" }).expect(200);
+    await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-1"] }, mode: "live" }).expect(200);
+    const message = vi.spyOn(DemoSource.prototype, "sendMessage");
+    clock = new Date(clock.getTime() + 61_000);
+    vi.spyOn(DemoSource.prototype, "incomingMessages").mockResolvedValueOnce([{ id: "m1", userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 1000) }]);
+    await engine.tick();
+    expect(message).not.toHaveBeenCalled();
+    expect((await contactsOf(app, id))[0]!.stage).toBe("dm_sent");
   });
 
   it("records a refused message instead of failing the round", async () => {
@@ -191,14 +293,14 @@ describe("funnel housekeeping", () => {
   it("changes, exports and deletes a funnel", async () => {
     const { app } = setup();
     const { id } = (await request(app).post("/api/funnels").send({ config, mode: "test" }).expect(200)).body;
-    await request(app).put(`/api/funnels/${id}`).send({ config: { ...config, name: "Новое имя" }, mode: "live" }).expect(200);
+    expect((await request(app).put(`/api/funnels/${id}`).send({ config: { ...config, name: "Новое имя" }, mode: "live" }).expect(200)).body).toEqual({ ok: true });
     expect((await request(app).get("/api/funnels").expect(200)).body.funnels[0]).toMatchObject({ mode: "live", active: true, config: { name: "Новое имя" } });
     await request(app).put(`/api/funnels/${id}`).send({ mode: "test" }).expect(200);
     await request(app).post("/api/funnels/check").expect(200);
     const csv = (await request(app).get(`/api/funnels/${id}/contacts.csv`).expect(200)).text;
     expect(csv.split("\n")[0]).toBe("username,stage,comment,post,first_seen");
     expect(csv.split("\n").length).toBeGreaterThan(2);
-    await request(app).delete(`/api/funnels/${id}`).expect(200);
+    expect((await request(app).delete(`/api/funnels/${id}`).expect(200)).body).toEqual({ ok: true });
     expect((await request(app).get("/api/funnels").expect(200)).body.funnels).toEqual([]);
     await request(app).get(`/api/funnels/${id}/contacts`).expect(400);
   });
@@ -210,5 +312,6 @@ describe("funnel housekeeping", () => {
     await request(app).post("/api/funnels").send({ config: { ...config, link: "not a link" }, mode: "test" }).expect(400);
     await request(app).post("/api/funnels").send({ config, mode: "spam" }).expect(400);
     await request(app).put("/api/funnels/999").send({ active: false }).expect(400);
+    await request(app).delete("/api/funnels/999").expect(400);
   });
 });

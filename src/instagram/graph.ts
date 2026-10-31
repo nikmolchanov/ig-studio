@@ -178,7 +178,7 @@ export class GraphSource implements InstagramSource {
 
   async incomingMessages(ownId: string, since: Date): Promise<IncomingMessage[]> {
     const all = this.parse(parseConversations, await this.get("me/conversations", { platform: "instagram", fields: "messages.limit(20){id,created_time,from,message}" }));
-    return all.filter((m) => m.userId !== ownId && m.at.getTime() > since.getTime());
+    return all.filter((m) => m.userId !== ownId && m.at.getTime() >= since.getTime());
   }
 
   async followsMe(userId: string): Promise<boolean | null> {

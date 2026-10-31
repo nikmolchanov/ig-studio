@@ -532,7 +532,7 @@ describe("messaging", () => {
     expect(JSON.parse(new URLSearchParams(calls[0]!.body!).get("recipient")!)).toEqual({ id: "IGSID1" });
   });
 
-  it("reads people's messages since a moment, not its own", async () => {
+  it("reads people's messages from a moment on, not its own", async () => {
     const { graph, calls } = source({
       [`GET ${G}/me/conversations`]: () => ({
         data: [
@@ -540,7 +540,8 @@ describe("messaging", () => {
             id: "conv1",
             messages: {
               data: [
-                { id: "m3", created_time: "2026-10-31T12:05:00+0000", from: { id: "IGSID1", username: "anna" }, message: "да" },
+                { id: "m4", created_time: "2026-10-31T12:05:00+0000", from: { id: "IGSID1", username: "anna" }, message: "да" },
+                { id: "m3", created_time: "2026-10-31T12:00:00+0000", from: { id: "IGSID1", username: "anna" }, message: "ровно" },
                 { id: "m2", created_time: "2026-10-31T12:01:00+0000", from: { id: "ME" }, message: "Привет!" },
                 { id: "m1", created_time: "2026-10-31T11:00:00+0000", from: { id: "IGSID1", username: "anna" }, message: "старое" },
               ],
@@ -550,7 +551,10 @@ describe("messaging", () => {
         ],
       }),
     });
-    expect(await graph.incomingMessages("ME", new Date("2026-10-31T12:00:00Z"))).toEqual([{ userId: "IGSID1", text: "да", at: new Date("2026-10-31T12:05:00Z") }]);
+    expect(await graph.incomingMessages("ME", new Date("2026-10-31T12:00:00Z"))).toEqual([
+      { id: "m4", userId: "IGSID1", text: "да", at: new Date("2026-10-31T12:05:00Z") },
+      { id: "m3", userId: "IGSID1", text: "ровно", at: new Date("2026-10-31T12:00:00Z") },
+    ]);
     expect(calls[0]!.url.searchParams.get("platform")).toBe("instagram");
     expect(calls[0]!.url.searchParams.get("fields")).toBe("messages.limit(20){id,created_time,from,message}");
   });

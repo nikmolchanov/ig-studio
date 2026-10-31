@@ -23,6 +23,8 @@ const TICK_MS = 60_000;
 /** Comments are watched under the latest posts, where new comments come in. */
 const WATCHED_POSTS = 10;
 const DM_SINCE_KEY = "funnelDmSince";
+const DM_READ_KEY = "funnelDmRead";
+const DM_OVERLAP_MS = 5 * 60_000;
 const TEST_PREFIX = "Тест, не отправлено: ";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -100,18 +102,26 @@ class FunnelEngine {
     return { events, userId, failed: false };
   }
 
-  /** Live funnels only: people who answered in Direct since the last round get their next step. */
+  /**
+   * Live funnels only: people who answered in Direct since the last round get their next step. Each round
+   * reads from a while before the last one began (a message may come in while a round is answering, and
+   * Instagram's clock is not ours) and skips the messages it has already read.
+   */
   private async handleReplies(source: InstagramSource, funnels: Funnel[], ownId: string): Promise<void> {
     const live = funnels.filter((f) => f.mode === "live");
     if (!live.length) return;
+    const next = this.ctx.now().getTime() - DM_OVERLAP_MS;
     const since = new Date(this.ctx.store.getSetting(DM_SINCE_KEY) ?? Math.min(...live.map((f) => f.createdAt.getTime())));
-    const incoming = await source.incomingMessages(ownId, since).catch(() => []);
-    for (const m of incoming.sort((a, b) => a.at.getTime() - b.at.getTime())) {
+    const read = new Set<string>(JSON.parse(this.ctx.store.getSetting(DM_READ_KEY) ?? "[]"));
+    const incoming = await source.incomingMessages(ownId, since).catch(() => null);
+    if (!incoming) return;
+    for (const m of incoming.filter((m) => !read.has(m.id)).sort((a, b) => a.at.getTime() - b.at.getTime())) {
       const contact = this.ctx.store.openContact(m.userId);
       const funnel = contact && live.find((f) => f.id === contact.funnelId);
       if (contact && funnel) await this.reply(source, funnel, contact, m.text, null);
     }
-    this.ctx.store.setSetting(DM_SINCE_KEY, this.ctx.now().toISOString());
+    this.ctx.store.setSetting(DM_SINCE_KEY, new Date(next).toISOString());
+    this.ctx.store.setSetting(DM_READ_KEY, JSON.stringify(incoming.filter((m) => m.at.getTime() >= next).map((m) => m.id)));
   }
 
   /** Whether the person follows: as given (a simulated reply), asked of Instagram for a live gate, else unknown. */

@@ -175,15 +175,15 @@ const conversationsSchema = z.object({
   data: z.array(
     z.object({
       messages: z
-        .object({ data: z.array(z.object({ created_time: z.string(), from: z.object({ id: z.string() }), message: z.string().default("") })) })
+        .object({ data: z.array(z.object({ id: z.string(), created_time: z.string(), from: z.object({ id: z.string() }), message: z.string().default("") })) })
         .default({ data: [] }),
     }),
   ),
 });
 
 /** Every message of every conversation, as who wrote what when. */
-export function parseConversations(raw: unknown): { userId: string; text: string; at: Date }[] {
-  return conversationsSchema.parse(raw).data.flatMap((c) => c.messages.data.map((m) => ({ userId: m.from.id, text: m.message, at: new Date(m.created_time) })));
+export function parseConversations(raw: unknown): { id: string; userId: string; text: string; at: Date }[] {
+  return conversationsSchema.parse(raw).data.flatMap((c) => c.messages.data.map((m) => ({ id: m.id, userId: m.from.id, text: m.message, at: new Date(m.created_time) })));
 }
 
 export const idSchema = z.object({ id: z.union([z.string(), z.number()]).transform(String) });
