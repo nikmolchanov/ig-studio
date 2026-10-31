@@ -1877,6 +1877,189 @@ function reelsAiView(initial) {
   return box;
 }
 
+// ---------- funnels ----------
+
+const STAGES = { dm_sent: ["Написали в директ", ""], awaiting_follow: ["Ждём подписку", ""], delivered: ["Ссылка отправлена", "good"] };
+const EVENTS = { comment: "Комментарий", public_reply: "Ответ в комментариях", dm: "Сообщение в директ", reply: "Ответ человека", not_following: "Попросили подписаться", delivered: "Ссылка отправлена", error: "Ошибка" };
+const VARS_HINT = "{username} — имя человека, {link} — ваша ссылка.";
+
+const splitLines = (text) => text.split("\n").map((s) => s.trim()).filter(Boolean);
+const splitWords = (text) => text.split(",").map((s) => s.trim()).filter(Boolean);
+
+/** How the conversation looks to the person: their comment, the public answer, then Direct. */
+function funnelPreview(c) {
+  const vars = (t) => (t || "").replaceAll("{username}", "anna").replaceAll("{link}", c.link || "https://…");
+  const bubble = (who, text, note) => text ? h("div", { class: `bubble ${who}` }, note ? h("div", { class: "bubble-note" }, note) : null, vars(text)) : null;
+  return h("div", { class: "chat-preview" },
+    h("div", { class: "muted small" }, "Так это увидит человек"),
+    bubble("them", `${c.keywords[0] ?? "кодовое слово"}`, "Комментарий под постом"),
+    c.publicReplies.length ? bubble("me", c.publicReplies[0], "Ваш ответ в комментариях") : null,
+    bubble("me", c.opening, "Директ"),
+    bubble("them", "Да, хочу!"),
+    c.followGate ? bubble("me", c.notFollowing, "Если не подписан") : null,
+    bubble("me", c.delivery, c.followGate ? "Если подписан" : null));
+}
+
+/** The numbered form for a funnel, with a live preview; `onSaved` is called after saving. */
+function funnelBuilder(initial, posts, onSaved, id = null) {
+  const c = structuredClone(initial);
+  const preview = h("div");
+  const refresh = () => preview.replaceChildren(funnelPreview(c));
+  const bind = (el, set) => { el.addEventListener("input", () => { set(el.value); refresh(); }); return el; };
+  const name = bind(h("input", { value: c.name }), (v) => (c.name = v));
+  const keywords = bind(h("input", { value: c.keywords.join(", "), placeholder: "гайд, guide" }), (v) => (c.keywords = splitWords(v)));
+  const replies = bind(h("textarea", { rows: 3, placeholder: "Отправил в директ 📩" }), (v) => (c.publicReplies = splitLines(v)));
+  replies.value = c.publicReplies.join("\n");
+  const opening = bind(h("textarea", { rows: 3 }), (v) => (c.opening = v));
+  opening.value = c.opening;
+  const notFollowing = bind(h("textarea", { rows: 2 }), (v) => (c.notFollowing = v));
+  notFollowing.value = c.notFollowing;
+  const delivery = bind(h("textarea", { rows: 3 }), (v) => (c.delivery = v));
+  delivery.value = c.delivery;
+  const link = bind(h("input", { value: c.link, placeholder: "https://…" }), (v) => (c.link = v.trim()));
+  const gate = h("input", { type: "checkbox", checked: c.followGate });
+  const gateBox = h("div", { class: "stack-sm", hidden: !c.followGate }, h("label", {}, "Что написать тому, кто не подписан"), notFollowing);
+  gate.addEventListener("change", () => { c.followGate = gate.checked; gateBox.hidden = !gate.checked; refresh(); });
+  const allPosts = h("input", { type: "checkbox", checked: c.postIds === null });
+  const postBoxes = posts.map((p) => {
+    const box = h("input", { type: "checkbox", checked: c.postIds?.includes(p.post.id) ?? false });
+    box.addEventListener("change", () => { c.postIds = postBoxes.filter(([b]) => b.checked).map(([, pid]) => pid); });
+    return [box, p.post.id, h("label", { class: "inline small" }, box, `${date(p.post.postedAt)} · ${firstLine(p.post.caption, 50)}`)];
+  });
+  const postList = h("div", { class: "post-picks", hidden: c.postIds === null }, postBoxes.map(([, , label]) => label));
+  allPosts.addEventListener("change", () => { c.postIds = allPosts.checked ? null : postBoxes.filter(([b]) => b.checked).map(([, pid]) => pid); postList.hidden = allPosts.checked; });
+  const status = h("span", { class: "small" });
+  const save = async (e) => {
+    if (!c.delivery.includes("{link}") && c.link) return (status.className = "small error", status.textContent = "Добавьте {link} в сообщение со ссылкой — туда подставится ссылка.");
+    if (Array.isArray(c.postIds) && !c.postIds.length) return (status.className = "small error", status.textContent = "Выберите хотя бы один пост или отметьте «Все посты».");
+    const done = busy(e.target, "Сохраняю…");
+    try {
+      if (id === null) await api("/api/funnels", { method: "POST", body: { config: c, mode: "test" } });
+      else await api(`/api/funnels/${id}`, { method: "PUT", body: { config: c } });
+      await onSaved();
+    } catch (err) {
+      status.className = "small error";
+      status.textContent = err.message;
+      done();
+    }
+  };
+  const step = (n, title, hint, ...body) => h("div", { class: "stack-sm" }, h("label", {}, `${n}. ${title}`), hint ? h("div", { class: "muted small" }, hint) : null, ...body);
+  refresh();
+  return h("div", { class: "panel funnel-builder" },
+    h("div", { class: "stack" },
+      step(1, "Название", "Видно только вам.", name),
+      step(2, "Кодовые слова", "Через запятую. Регистр, знаки и «ё» не важны: «Гайд!» сработает на «гайд».", keywords,
+        h("label", { class: "inline small" }, allPosts, "Все посты (бот смотрит комментарии под 10 последними)"), postList),
+      step(3, "Ответ в комментариях", "Необязательно. По одному варианту в строке — бот выберет случайный, чтобы ответы не повторялись.", replies),
+      step(4, "Первое сообщение в директ", `Без ссылки: Instagram разрешает присылать ссылку, только когда человек вам ответил. Попросите ответить любым словом. ${VARS_HINT}`, opening),
+      step(5, "Проверка подписки", null, h("label", { class: "inline" }, gate, "Отправлять ссылку только подписчикам"), gateBox),
+      step(6, "Сообщение со ссылкой", VARS_HINT, delivery, h("label", {}, "Ссылка"), link),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, id === null ? "Создать воронку" : "Сохранить"), h("button", { onclick: () => onSaved() }, "Отмена"), status)),
+    preview);
+}
+
+function stageTag(stage) {
+  const [label, cls] = STAGES[stage];
+  return h("span", { class: `tag ${cls}` }, label);
+}
+
+function contactsTable(f, contacts, refresh) {
+  if (!contacts.length) return note(f.active ? "Пока никто не написал кодовое слово. Нажмите «Проверить комментарии сейчас» или подождите: воронка смотрит комментарии раз в минуту." : "Воронка на паузе.");
+  const simulate = (c, follows) => h("button", { class: "chip-button", onclick: async () => {
+    await api(`/api/funnels/${f.id}/contacts/${c.id}/simulate`, { method: "POST", body: { follows } }).catch((e) => alert(e.message));
+    await refresh();
+  } }, follows ? "Ответил, подписан" : "Ответил, не подписан");
+  return h("div", { class: "table-wrap" }, h("table", {},
+    h("tr", {}, h("th", {}, "Кто"), h("th", {}, "Комментарий"), h("th", {}, "Этап"), h("th", {}, "Что было")),
+    contacts.map((c) => {
+      const last = c.events.at(-1);
+      return h("tr", {},
+        h("td", {}, h("a", { href: `https://www.instagram.com/${encodeURIComponent(c.username)}/`, target: "_blank", rel: "noreferrer" }, `@${c.username}`), h("div", { class: "muted small" }, date(c.createdAt))),
+        h("td", {}, firstLine(c.text, 60)),
+        h("td", {}, stageTag(c.stage), f.mode === "test" && c.stage !== "delivered" ? h("div", { class: "row", style: "margin-top:6px" }, simulate(c, true), f.config.followGate ? simulate(c, false) : null) : null),
+        h("td", { class: "small" }, last ? h("div", { class: last.kind === "error" ? "error" : "" }, `${EVENTS[last.kind]}: ${firstLine(last.text, 80)}`) : "—",
+          h("details", {}, h("summary", { class: "muted" }, "Вся история"), h("ol", { class: "steps" }, c.events.map((e) => h("li", { class: e.kind === "error" ? "error" : "done" }, `${date(e.at)} · ${EVENTS[e.kind]}: ${e.text}`))))));
+    })));
+}
+
+/** The funnel as steps people went through: caught, written to, answered, got the link. */
+function funnelSteps(s) {
+  const steps = [["Поймано", s.caught], ["Написали в директ", s.messaged], ["Ответили", s.replied], ["Получили ссылку", s.delivered]];
+  const top = Math.max(1, s.caught);
+  return h("div", { class: "funnel-steps" }, steps.map(([label, n]) => h("div", { class: "funnel-step" },
+    h("div", { class: "row spread small" }, h("span", {}, label), h("strong", {}, num(n))),
+    h("div", { class: "track" }, h("div", { class: "fill", style: `width:${((n / top) * 100).toFixed(1)}%` })))),
+    h("div", { class: "muted small" }, s.conversion == null ? "Конверсия появится с первым контактом." : `Из комментария в ссылку: ${pct0(s.conversion)}${s.waitingFollow ? ` · ждут подписки: ${s.waitingFollow}` : ""}`));
+}
+
+function funnelCard(f, refresh, edit) {
+  const contactsBox = h("div");
+  let open = false;
+  const toggleContacts = async (e) => {
+    open = !open;
+    e.target.textContent = open ? "Скрыть контакты" : `Контакты (${f.stats.caught})`;
+    contactsBox.replaceChildren(open ? contactsTable(f, await api(`/api/funnels/${f.id}/contacts`), refresh) : "");
+  };
+  const put = (body) => api(`/api/funnels/${f.id}`, { method: "PUT", body }).then(refresh).catch((e) => alert(e.message));
+  const goLive = () => {
+    if (confirm("Включить боевой режим? Бот начнёт отвечать людям в комментариях и в директ от вашего имени.")) put({ mode: "live" });
+  };
+  const remove = () => {
+    if (confirm(`Удалить воронку «${f.config.name}» вместе с контактами?`)) api(`/api/funnels/${f.id}`, { method: "DELETE" }).then(refresh);
+  };
+  return h("div", { class: "panel stack" },
+    h("div", { class: "row spread" },
+      h("div", {}, h("strong", {}, f.config.name), " ", h("span", { class: `tag ${f.mode === "live" ? "good" : ""}` }, f.mode === "live" ? "Боевой режим" : "Тест: ничего не отправляет"), f.active ? null : h("span", { class: "tag" }, "на паузе")),
+      h("div", { class: "row" },
+        h("button", { onclick: () => put({ active: !f.active }) }, f.active ? "Пауза" : "Включить"),
+        f.mode === "test" ? h("button", { class: "primary", onclick: goLive }, "В боевой режим") : h("button", { onclick: () => put({ mode: "test" }) }, "В тестовый режим"))),
+    h("div", { class: "examples" }, h("span", { class: "muted small" }, "Слова:"), f.config.keywords.map((k) => h("span", { class: "tag" }, k)), h("span", { class: "muted small" }, f.config.postIds ? `· постов: ${f.config.postIds.length}` : "· все посты")),
+    funnelSteps(f.stats),
+    h("div", { class: "row" },
+      h("button", { onclick: toggleContacts }, `Контакты (${f.stats.caught})`),
+      h("a", { class: "button", href: `/api/funnels/${f.id}/contacts.csv` }, "Скачать CSV"),
+      h("button", { onclick: () => edit(f) }, "Изменить"),
+      h("button", { onclick: remove }, "Удалить")),
+    contactsBox);
+}
+
+async function funnelsPage() {
+  const container = h("div", {});
+  const render = async (editing = null) => {
+    const [{ funnels, templates, live }, posts] = await Promise.all([api("/api/funnels"), api("/api/posts?limit=20")]);
+    const back = () => render();
+    const builder = editing ? funnelBuilder(editing.config, posts, back, editing.id ?? null) : null;
+    const check = async (e) => {
+      const done = busy(e.target, "Проверяю…");
+      const r = await api("/api/funnels/check", { method: "POST" }).catch((err) => (alert(err.message), null));
+      done();
+      if (r) await render();
+      if (r) container.querySelector(".check-result").textContent = `Новых контактов: ${r.caught}`;
+    };
+    container.replaceChildren(...[
+      pageIntro("funnels", "Воронки", "Человек пишет кодовое слово в комментарии — бот отвечает ему в директ и присылает ссылку. Всё работает у вас на компьютере.", [
+        "Выберите шаблон ниже или начните с нуля.",
+        "Укажите кодовые слова и тексты — справа видно, как переписку увидит человек.",
+        "Новая воронка работает в тестовом режиме: ловит комментарии и показывает, что бы отправила, но ничего не шлёт. В контактах нажмите «Ответил», чтобы пройти воронку до конца.",
+        "Когда всё проверено, нажмите «В боевой режим». Воронка смотрит комментарии раз в минуту, пока приложение запущено.",
+      ]),
+      h("div", { class: "banner small" },
+        h("strong", {}, "Чтобы бот писал в директ по-настоящему: "),
+        "войдите через Instagram заново в «Настройках» — приложение попросит разрешение на сообщения. Пока ваше приложение Meta в режиме разработки, Instagram доставляет сообщения только людям с ролью в нём (вам и тестировщикам); писать всем комментаторам можно после проверки Meta (App Review).",
+        live ? null : h("div", {}, "Сейчас демо-режим: контакты берутся из примерных комментариев.")),
+      builder,
+      editing ? null : h("div", { class: "row spread" }, h("h2", {}, "Ваши воронки"), h("div", { class: "row" }, h("span", { class: "muted small check-result" }), funnels.length ? h("button", { onclick: check }, "Проверить комментарии сейчас") : null)),
+      editing ? null : (funnels.length ? h("div", { class: "stack" }, funnels.map((f) => funnelCard(f, back, (x) => render({ id: x.id, config: x.config })))) : note("Пока нет ни одной воронки. Начните с шаблона — его можно поправить перед запуском.")),
+      editing ? null : h("h2", {}, "Создать воронку"),
+      editing ? null : h("div", { class: "grid two" },
+        Object.values(templates).map((t) => h("div", { class: "panel stack" }, h("strong", {}, t.title), h("p", { class: "small" }, t.what), h("div", {}, h("button", { class: "primary", onclick: () => render({ config: t.config }) }, "Начать с шаблона")))),
+        h("div", { class: "panel stack" }, h("strong", {}, "С нуля"), h("p", { class: "small" }, "Пустая воронка: всё настраиваете сами."), h("div", {}, h("button", { onclick: () => render({ config: { name: "Моя воронка", keywords: [], postIds: null, publicReplies: [], opening: "", followGate: false, notFollowing: "", delivery: "{link}", link: "" } }) }, "Создать с нуля")))),
+    ].filter(Boolean));
+  };
+  await render();
+  return container;
+}
+
 // ---------- analytics ----------
 
 const ANALYTICS_TABS = { growth: "Рост", content: "Контент", reels: "Рилсы", "reels-ai": "Reels AI", posts: "Посты", audience: "Аудитория", timing: "Время", reach: "Охват" };
@@ -2324,7 +2507,7 @@ async function analyticsPage() {
     controls, body);
 }
 
-const PAGES = { overview: overviewPage, analytics: analyticsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
+const PAGES = { overview: overviewPage, analytics: analyticsPage, funnels: funnelsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");
