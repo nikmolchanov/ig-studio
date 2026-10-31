@@ -125,23 +125,182 @@ function openStudio(skill, request = "", postId = "") {
   location.hash = "#/studio";
 }
 
+// ---------- newcomer help ----------
+
+/** What the numbers mean, shown on hover and focus wherever the word appears as a heading. */
+const TERMS = {
+  Охват: "Сколько разных людей увидели пост. Один человек считается один раз.",
+  Просмотры: "Сколько раз видео начинали смотреть, с повторами.",
+  "Просм.": "Сколько раз видео начинали смотреть, с повторами.",
+  Лайки: "Отметки «нравится».",
+  "Комм.": "Комментарии.",
+  "Сохр.": "Сохранения: сколько людей отложили пост в закладки. Сильный сигнал, что пост полезен.",
+  Сохранения: "Доля сохранений: сохранения ÷ охват.",
+  Репосты: "Сколько раз пост отправили в директ или в сторис — самый сильный сигнал для алгоритма.",
+  ER: "Вовлечённость: (лайки + комментарии + сохранения + репосты) ÷ охват. Чем выше, тем сильнее пост цепляет.",
+  Множитель: "Во сколько раз пост набрал больше вашей обычной публикации (медианы): 1× — как обычно, 5× — взлёт.",
+  "К норме": "Во сколько раз больше вашей обычной публикации: 1× — как обычно, 5× — взлёт.",
+  "Skip rate": "Доля зрителей, пролиставших рилс в первые 3 секунды. Чем ниже, тем сильнее начало.",
+  Пересмотры: "Просмотры ÷ охват. Больше 1× — рилс смотрят повторно.",
+  "Ср. просмотр": "Сколько секунд в среднем смотрят рилс.",
+  Подписки: "Сколько человек подписались на вас с этого поста.",
+  Визиты: "Сколько раз после поста открыли ваш профиль.",
+  Плейбук: "Оценка по правилам вирусных рилсов и кнопки «что сделать дальше».",
+  Хук: "Оценка первой строки подписи по пяти признакам сильного хука. Считает скрипт плагина, без ИИ, мгновенно.",
+  Индекс: "Оценка виральности от 0 до 100: около 50 — как обычно, выше — лучше вашей нормы.",
+  Темп: "Как быстро свежий пост набирает просмотры по сравнению с вашими постами того же возраста.",
+  Взлётов: "Сколько постов набрали в 5 и больше раз больше вашей нормы.",
+  Тренд: "Растёт ли тема в последних постах или падает.",
+};
+
+/** A word with its meaning on hover and focus. */
+function term(label, meaning = TERMS[label]) {
+  return meaning ? h("span", { class: "term", title: meaning, tabindex: "0" }, label) : label;
+}
+
+/** A page's title, what it is for, and a how-to the user can fold away; the choice is remembered per page. */
+function pageIntro(key, title, lead, steps = []) {
+  const storageKey = `ig-help-${key}`;
+  let open = true;
+  try {
+    open = localStorage.getItem(storageKey) !== "closed";
+  } catch {
+    // Blocked storage: the help simply starts open.
+  }
+  const help = steps.length ? h("details", { class: "page-help", open }, h("summary", {}, "Как пользоваться"), h("ol", {}, steps.map((s) => h("li", {}, s)))) : null;
+  help?.addEventListener("toggle", () => {
+    try {
+      localStorage.setItem(storageKey, help.open ? "open" : "closed");
+    } catch {
+      // Not remembered; nothing else depends on it.
+    }
+  });
+  return h("div", { class: "page-intro" }, h("h1", {}, title), h("p", { class: "muted lead" }, lead), help);
+}
+
+// ---------- text tools (the plugin's scripts, no Claude) ----------
+
+const HUMAN_VERDICT = { PASS: ["похоже на человека", "good"], REVIEW: ["спорно", ""], FLAGGED: ["похоже на ИИ", "bad"] };
+const HOOK_VERDICT = { STRONG: ["сильный", "good"], OK: ["средний", ""], WEAK: ["слабый", "bad"] };
+const HOOK_CHECKS = { LENGTH: "длина", SPECIFICITY: "конкретика", STAKES: "интрига", FRONTLOAD: "суть в начале", ADDRESS: "обращение к зрителю" };
+const CAPTION_CHECKS = {
+  LENGTH: "Длина", "FIRST LINE": "Первая строка", "HOOK IS CONCRETE": "Конкретика в начале", HASHTAGS: "Хештеги", "TAG PLACEMENT": "Где хештеги",
+  LINKS: "Ссылки", "ONE ASK": "Один призыв", EMOJI: "Эмодзи", "SEARCH TERMS": "Слова для поиска",
+};
+const STATUS_MARK = { PASS: ["✓", "ok"], WARN: ["!", ""], FAIL: ["✗", "error"] };
+const CAPTION_VERDICT = { READY: ["готово", "good"], REVIEW: ["стоит поправить", ""], FIX: ["нужно исправить", "bad"] };
+
+const verdictTag = (map, verdict) => {
+  const [label, cls] = map[verdict] ?? [verdict, ""];
+  return h("span", { class: `tag ${cls}` }, label);
+};
+
+function humanizedView(r) {
+  const copy = h("button", { class: "chip-button", onclick: async () => { await navigator.clipboard.writeText(r.text).catch(() => {}); copy.textContent = "✓ Скопировано"; } }, "Скопировать");
+  return h("div", { class: "stack-sm" },
+    h("div", { class: "row spread" }, h("strong", {}, "Очищенный текст"), copy),
+    h("div", { class: "preview-line" }, r.text),
+    r.changes.length ? h("div", { class: "small" }, h("strong", {}, "Что поменялось: "), r.changes.map((c) => `${c.what}${c.to ? ` → ${c.to}` : " — убрано"}${c.count > 1 ? ` ×${c.count}` : ""}`).join("; ")) : note("Менять было нечего."),
+    r.flags.length ? h("div", { class: "small" }, h("strong", {}, "Стоит переписать самому: "), h("ul", { class: "takeaways" }, r.flags.map((f) => h("li", {}, `${f.what}: ${f.fix}`)))) : null);
+}
+
+function detectView(r) {
+  return h("div", { class: "stack-sm" },
+    h("div", { class: "row" }, h("span", { class: "big" }, `${Math.round(r.humanScore)}`), h("span", { class: "muted small" }, "из 100 — насколько текст похож на человеческий"), verdictTag(HUMAN_VERDICT, r.verdict)),
+    h("table", {}, r.checks.map((c) => h("tr", {}, h("td", {}, c.name), h("td", { class: "num" }, Math.round(c.score)), h("td", { class: "muted small" }, c.detail)))));
+}
+
+function hooksView(rows) {
+  if (!rows.length) return note("Нет строк для оценки.");
+  return h("table", {}, h("tr", {}, h("th", {}, "Хук"), h("th", { class: "num" }, "Балл"), h("th", {}, "Оценка"), h("th", {}, "Слабое место")),
+    rows.map((r) => h("tr", {}, h("td", {}, r.hook), h("td", { class: "num" }, Math.round(r.score)), h("td", {}, verdictTag(HOOK_VERDICT, r.verdict)), h("td", { class: "muted small" }, [HOOK_CHECKS[r.weakest] ?? r.weakest, ...r.flags].join(". ")))));
+}
+
+function beatsView(r) {
+  return h("div", { class: "stack-sm" },
+    h("div", {}, `Всего ≈ ${r.totalSeconds.toFixed(1)} с при обычном темпе речи`),
+    h("table", {}, h("tr", {}, h("th", { class: "num" }, "С"), h("th", { class: "num" }, "Длится"), h("th", {}, "Часть"), h("th", {}, "Текст")),
+      r.beats.map((b) => h("tr", {}, h("td", { class: "num" }, b.start.toFixed(1)), h("td", { class: "num" }, b.dur.toFixed(1)), h("td", {}, b.label), h("td", {}, b.text, b.flags.length ? h("div", { class: "error small" }, b.flags.join(" ")) : null)))),
+    r.notes.length ? h("ul", { class: "takeaways small" }, r.notes.map((n) => h("li", {}, n))) : null);
+}
+
+/** The plugin's checks on any text, without Claude: clean it, score it, score hooks, time a script. */
+function textToolsPanel(initial) {
+  const input = h("textarea", { rows: 6 });
+  input.value = initial;
+  const out = h("div", { class: "stack-sm" });
+  const tool = (label, hint, call, view) => h("button", { title: hint, onclick: async (e) => {
+    if (!input.value.trim()) return input.focus();
+    const done = busy(e.target, "…");
+    try {
+      out.replaceChildren(view(await call(input.value)));
+    } catch (err) {
+      out.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  } }, label);
+  const post = (path, body) => api(path, { method: "POST", body });
+  return h("div", { class: "panel stack text-tools" },
+    h("div", {}, h("strong", {}, "Проверить и почистить текст"), h("div", { class: "muted small" }, "Работает без ИИ и мгновенно: это скрипты плагина instagram-agent. Текст можно поправить перед проверкой.")),
+    input,
+    h("div", { class: "row" },
+      tool("Очеловечить", "Убрать невидимые символы, длинные тире и «нейросетевые» слова", (t) => post("/api/text/humanize", { text: t }), humanizedView),
+      tool("Похоже на ИИ?", "Пять проверок на «машинность» текста", (t) => post("/api/text/detect", { text: t }), detectView),
+      tool("Оценить хуки", "Каждая строка — отдельный вариант первой фразы", (t) => post("/api/text/hookscore", { hooks: t.split("\n").slice(0, 50) }), hooksView),
+      tool("Тайминг сценария", "Сколько секунд займёт каждая строка, если её сказать вслух", (t) => post("/api/text/beats", { script: t }), beatsView)),
+    out);
+}
+
+/** caption.py's review of a caption: what shows before "more" and nine checks. */
+function captionReview(caption) {
+  const keywords = h("input", { placeholder: "Слова, по которым вас должны находить, через запятую (необязательно)" });
+  const box = h("div", { class: "stack-sm small" });
+  let timer = null;
+  const run = async () => {
+    if (!caption.value.trim()) return box.replaceChildren(note("Напишите подпись — здесь появится проверка."));
+    const words = keywords.value.split(",").map((w) => w.trim()).filter(Boolean);
+    const r = await api("/api/text/caption", { method: "POST", body: { caption: caption.value, keywords: words } }).catch(() => null);
+    if (!r) return box.replaceChildren(note("Проверка недоступна: не найден Python."));
+    box.replaceChildren(
+      h("div", { class: "row" }, h("strong", {}, "Проверка подписи"), verdictTag(CAPTION_VERDICT, r.verdict)),
+      h("ul", { class: "checks" }, r.checks.map((c) => {
+        const [mark, cls] = STATUS_MARK[c.status];
+        return h("li", {}, h("span", { class: cls }, mark), " ", h("strong", {}, CAPTION_CHECKS[c.name] ?? c.name), h("span", { class: "muted" }, ` — ${c.detail}`));
+      })));
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 400);
+  };
+  caption.addEventListener("input", schedule);
+  keywords.addEventListener("input", schedule);
+  run();
+  return h("div", { class: "stack-sm" }, keywords, box);
+}
+
 // ---------- pages ----------
 
 async function overviewPage() {
   const data = await api("/api/overview");
   const p = data.profile;
   const kpis = [
-    ["Подписчики", num(p.followers)],
-    ["Подписки", num(p.follows)],
-    ["Публикаций", num(p.mediaCount)],
-    ["Новых подписчиков за 30 дн.", num(data.followersDaily.reduce((s, d) => s + d.value, 0))],
-    ["Охват за 30 дн.", num(data.reachDaily.reduce((s, d) => s + d.value, 0))],
+    ["Подписчики", num(p.followers), "Сколько человек подписаны на вас сейчас."],
+    ["Подписки", num(p.follows), "На сколько аккаунтов подписаны вы."],
+    ["Публикаций", num(p.mediaCount), "Всего постов и рилсов в профиле."],
+    ["Новых подписчиков за 30 дн.", num(data.followersDaily.reduce((s, d) => s + d.value, 0)), "Сколько человек подписались за 30 дней (без учёта отписок; отписки — во вкладке Аналитика → Рост)."],
+    ["Охват за 30 дн.", num(data.reachDaily.reduce((s, d) => s + d.value, 0)), "Сумма дневного охвата: сколько людей видели ваши публикации каждый день."],
   ];
   return h(
     "div",
     {},
-    h("h1", {}, "Обзор"),
-    h("div", { class: "grid kpis" }, kpis.map(([label, value]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, label)))),
+    pageIntro("overview", "Обзор", "Главные цифры аккаунта: сколько людей вас видят, сколько подписываются и какие посты сработали лучше обычного.", [
+      "Карточки сверху — итоги за 30 дней. Наведите на подчёркнутое слово, чтобы узнать, что оно значит.",
+      "Графики показывают каждый день: столбик выше — день лучше.",
+      "«Лучшие из последних публикаций» — посты, собравшие больше всего просмотров. Множитель показывает, во сколько раз пост обогнал вашу обычную публикацию.",
+      "«Лучшее время» — дни и часы, когда ваши посты вовлекают сильнее. Подробнее — во вкладке «Аналитика».",
+    ]),
+    h("div", { class: "grid kpis" }, kpis.map(([label, value, hint]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, term(label, hint))))),
     h("div", { class: "grid two", style: "margin-top:12px" }, barChart(data.followersDaily, "Новые подписчики по дням"), barChart(data.reachDaily, "Охват аккаунта по дням")),
     h("div", { class: "row spread" }, h("h2", {}, `Лучшие из последних ${data.postCount} публикаций`), h("button", { onclick: () => openStudio("ig-audit", "Разбери мои последние публикации: что сработало, почему, что перестать делать.") }, "Аудит с ig-audit")),
     postsTable(data.topPosts),
@@ -232,15 +391,23 @@ function scorecardCell(r) {
     }));
 }
 
+/** hookscore.py's view of the caption's first line. */
+function hookCell(hook) {
+  if (!hook) return "—";
+  const [label, cls] = HOOK_VERDICT[hook.verdict] ?? [hook.verdict, ""];
+  const why = [hook.weakest && `слабее всего: ${HOOK_CHECKS[hook.weakest] ?? hook.weakest}`, ...hook.flags].filter(Boolean).join(". ");
+  return h("span", { class: `tag ${cls}`, title: `${label}${why ? ` — ${why}` : ""}` }, `${Math.round(hook.score)}`);
+}
+
 function postsTable(rows) {
-  const head = ["", "Публикация", "Дата", "Множитель", "Просмотры", "Охват", "Лайки", "Комм.", "Сохр.", "Репосты", "ER", "Плейбук", ""];
+  const head = ["", "Публикация", "Дата", "Множитель", "Просмотры", "Охват", "Лайки", "Комм.", "Сохр.", "Репосты", "ER", "Хук", "Плейбук", ""];
   return h(
     "div",
     { class: "panel table-wrap" },
     h(
       "table",
       {},
-      h("tr", {}, head.map((t, i) => h("th", { class: i > 2 && i < 11 ? "num" : "" }, t))),
+      h("tr", {}, head.map((t, i) => h("th", { class: i > 2 && i < 11 ? "num" : "" }, term(t)))),
       rows.map((r) =>
         h(
           "tr",
@@ -254,6 +421,7 @@ function postsTable(rows) {
           h("td", { class: "num" }, num(r.post.comments)),
           ["saved", "shares"].map((k) => h("td", { class: "num" }, num(r.insights[k]))),
           h("td", { class: "num" }, pct(r.engagement)),
+          h("td", {}, hookCell(r.hook)),
           h("td", {}, scorecardCell(r)),
           h("td", {}, h("button", { class: "small", onclick: () => openStudio("ig-reply", "Подготовь черновики ответов на комментарии под этим постом.", r.post.id) }, "Ответы")),
         ),
@@ -264,7 +432,14 @@ function postsTable(rows) {
 
 async function postsPage() {
   const rows = await api("/api/posts?limit=50");
-  return h("div", {}, h("h1", {}, "Публикации"), h("p", { class: "muted" }, "Множитель — просмотры (или охват) поста, делённые на медиану ваших постов. Колонка «Плейбук» — скоркарта правил вирусных рилсов: skip rate, репосты на 100 лайков и что делать дальше: нажмите на кнопку, и AI-студия подготовит это для конкретного рилса."), postsTable(rows));
+  return h("div", {},
+    pageIntro("posts", "Публикации", "Все ваши посты с цифрами и подсказками, что сделать с каждым.", [
+      "«Множитель» — во сколько раз пост обогнал вашу обычную публикацию: зелёный — лучше, красный — хуже.",
+      "«Хук» — оценка первой строки подписи от 0 до 100; наведите, чтобы увидеть слабое место. Считается без ИИ.",
+      "В колонке «Плейбук» кнопки сразу открывают AI-студию с готовой задачей для этого поста.",
+      "«Ответы» готовит черновики ответов на комментарии — отправляете их вы.",
+    ]),
+    postsTable(rows));
 }
 
 const LEVELS = { low: ["низкий", "bad"], medium: ["средний", ""], high: ["высокий", "good"], very_high: ["очень высокий", "good"] };
@@ -272,11 +447,11 @@ const TRENDS = { rising: "↑ растёт", falling: "↓ падает", steady
 const SIGNALS = { views: "просмотры", pace: "темп", shares: "репосты", saves: "сохранения", comments: "комментарии", skip: "первые 3 с" };
 
 function liftTable(rows, columns) {
-  if (!rows.length) return h("p", { class: "muted" }, "Пока мало постов, чтобы сравнивать.");
+  if (!rows.length) return h("p", { class: "muted" }, "Пока мало постов, чтобы сравнивать: нужно хотя бы несколько публикаций старше двух дней.");
   return h(
     "div",
     { class: "panel table-wrap" },
-    h("table", {}, h("tr", {}, columns.map(([title, , cls]) => h("th", { class: cls ?? "" }, title))),
+    h("table", {}, h("tr", {}, columns.map(([title, , cls]) => h("th", { class: cls ?? "" }, term(title)))),
       rows.map((r) => h("tr", {}, columns.map(([, cell, cls]) => h("td", { class: cls ?? "" }, cell(r)))))),
   );
 }
@@ -327,8 +502,12 @@ async function viralityPage() {
   return h(
     "div",
     {},
-    h("h1", {}, "Виральность"),
-    h("p", { class: "muted" }, "Каждый пост сравнивается с вашей нормой — медианой последних 20 постов старше 48 часов. Индекс 0–100 складывается из просмотров к норме, репостов, сохранений, комментариев и досмотра первых 3 секунд."),
+    pageIntro("virality", "Виральность", "Насколько каждый пост «залетел» по сравнению с вашей обычной публикацией и какие темы работают лучше.", [
+      "Норма — обычное число просмотров: медиана ваших последних 20 постов старше 48 часов.",
+      "Индекс 0–100: около 50 — как обычно; «высокий» и «очень высокий» — заметно лучше нормы.",
+      "«Почему» показывает, что подняло или опустило индекс: просмотры, репосты, сохранения, комментарии, первые 3 секунды.",
+      "«Что делать» — конкретные советы со ссылками на рилсы. «Тренды ниши» ищет, что сейчас вирусится у других авторов.",
+    ]),
     h("div", { class: "grid kpis" }, kpis.map(([label, value]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, label)))),
     h("div", { class: "row spread" }, h("h2", {}, "Что делать"), h("button", { class: "primary", onclick: () => openStudio("ig-viral", brief) }, "Тренды ниши с ig-viral")),
     h("div", { class: "panel" }, report.recommendations.length ? h("ul", { class: "stack" }, report.recommendations.map((tip) => h("li", {}, tip.text, reelLinks(tip.posts)))) : h("p", { class: "muted" }, "Данных пока мало для выводов.")),
@@ -376,10 +555,14 @@ async function commentsPage() {
     const items = await api("/api/comments/recent");
     const posts = [...new Map(items.map((i) => [i.post.id, i.post])).values()];
     container.replaceChildren(
-      h("h1", {}, "Комментарии"),
+      pageIntro("comments", "Комментарии", "Свежие комментарии со всех ваших постов в одном месте.", [
+        "Напишите ответ и нажмите «Ответить» — он сразу уйдёт в Instagram от вашего имени.",
+        "«Скрыть» прячет комментарий от всех, кроме его автора; вернуть можно кнопкой «Показать».",
+        "Кнопки ниже открывают AI-студию: она подготовит черновики ответов на комментарии поста, а отправите их вы.",
+      ]),
       h("div", { class: "panel row" }, h("span", {}, "Черновики ответов от ig-reply для поста:"),
         posts.slice(0, 6).map((p) => h("button", { onclick: () => openStudio("ig-reply", "Разбери комментарии и подготовь черновики ответов. Я отправлю их сам.", p.id) }, firstLine(p.caption, 28)))),
-      h("div", { class: "panel", style: "margin-top:12px" }, items.length ? items.map((i) => commentView(i, render)) : h("p", { class: "muted" }, "Комментариев пока нет.")),
+      h("div", { class: "panel", style: "margin-top:12px" }, items.length ? items.map((i) => commentView(i, render)) : h("p", { class: "muted" }, "Комментариев пока нет. Новые появятся здесь, как только их оставят под вашими постами.")),
     );
   };
   await render();
@@ -433,7 +616,7 @@ async function publishPage() {
   const dueAt = h("input", { type: "datetime-local" });
   const result = h("div", {});
 
-  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), file, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"));
+  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), file, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"), h("div", { class: "muted small" }, "Если выключить, рилс будет виден только во вкладке Reels вашего профиля."));
   const imageBox = h("div", { class: "stack" }, h("label", {}, "Ссылка на изображение"), imageUrl,
     settings.publicBaseUrl ? h("div", {}, h("label", {}, "…или загрузить файл (будет доступен по вашему публичному адресу)"), imageFile) : h("p", { class: "muted small" }, "Instagram скачивает фото по публичной ссылке. Чтобы загружать файлы с компьютера, укажите публичный адрес приложения в настройках (например, через туннель)."));
   const carouselBox = h("div", { class: "stack" }, h("label", {}, "Элементы карусели"), items);
@@ -484,13 +667,17 @@ async function publishPage() {
   return h(
     "div",
     {},
-    h("h1", {}, "Новый пост"),
+    pageIntro("publish", "Новый пост", "Опубликуйте рилс, фото или карусель сразу или по расписанию.", [
+      "Выберите формат и добавьте видео или ссылку на фото.",
+      "Напишите подпись: ниже видно, что покажется в ленте до «ещё», и проверки по плейбуку и скрипту плагина.",
+      "Укажите время или оставьте поле пустым, чтобы опубликовать сразу. Перед публикацией приложение спросит подтверждение.",
+    ]),
     h("div", { class: "panel stack" },
-      h("label", {}, "Формат"), kind, reelBox, imageBox, carouselBox,
-      h("div", { class: "row spread" }, h("label", {}, "Подпись"), h("button", { onclick: () => openStudio("ig-caption", caption.value ? `Улучши подпись:\n\n${caption.value}` : "Напиши подпись к моему следующему посту про: ") }, "Написать с ig-caption")),
-      caption, preview,
-      h("label", {}, "Первая фраза (для проверки по плейбуку, не публикуется)"), opening, lint,
-      h("label", {}, "Когда (пусто — сейчас)"), dueAt,
+      h("label", {}, "1. Формат"), kind, reelBox, imageBox, carouselBox,
+      h("div", { class: "row spread" }, h("label", {}, "2. Подпись"), h("button", { onclick: () => openStudio("ig-caption", caption.value ? `Улучши подпись:\n\n${caption.value}` : "Напиши подпись к моему следующему посту про: ") }, "Написать с ig-caption")),
+      caption, preview, captionReview(caption),
+      h("label", {}, "Первая фраза рилса — для проверки по плейбуку, не публикуется"), opening, lint,
+      h("label", {}, "3. Когда опубликовать"), dueAt, h("div", { class: "muted small" }, "Пусто — сразу после нажатия. С датой — пост встанет в «Расписание»."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: submit }, "Опубликовать")),
       result),
   );
@@ -510,12 +697,15 @@ async function schedulePage() {
     const posts = await api("/api/schedule");
     const action = (label, fn) => h("button", { onclick: async () => { await fn().catch((e) => alert(e.message)); await render(); } }, label);
     container.replaceChildren(
-      h("h1", {}, "Расписание"),
-      h("p", { class: "muted" }, "Запланированные посты публикуются, только пока приложение запущено. Проверка — раз в 30 секунд."),
+      pageIntro("schedule", "Расписание", "Все посты, которые ждут публикации, и что с ними стало.", [
+        "«Запланирован» — ждёт своего времени; «публикуется» — уходит в Instagram; «опубликован» — готово; «ошибка» — можно повторить.",
+        "Приложение публикует, только пока оно запущено, и проверяет очередь раз в 30 секунд.",
+        "Пробные рилсы из вкладки Trial Reels тоже показываются здесь.",
+      ]),
       h("div", { class: "panel" }, posts.length ? h("table", {}, h("tr", {}, ["Когда", "Формат", "Подпись", "Статус", ""].map((t) => h("th", {}, t))),
         posts.map((p) => h("tr", {}, h("td", {}, date(p.dueAt)), h("td", {}, kindLabel(p.request)), h("td", {}, firstLine(p.request.caption, 50)), h("td", {}, scheduleStatus(p)),
           h("td", {}, p.state.status === "scheduled" ? action("Отменить", () => api(`/api/schedule/${p.id}`, { method: "DELETE" })) : null,
-            p.state.status === "failed" ? action("Повторить", () => api(`/api/schedule/${p.id}/retry`, { method: "POST" })) : null)))) : h("p", { class: "muted" }, "Пока ничего не запланировано.")),
+            p.state.status === "failed" ? action("Повторить", () => api(`/api/schedule/${p.id}/retry`, { method: "POST" })) : null)))) : h("p", { class: "muted" }, "Пока ничего не запланировано. Запланировать пост можно во вкладке «Новый пост», указав время.")),
     );
   };
   await render();
@@ -832,8 +1022,10 @@ async function studioPage() {
       setTimeout(() => { copyButton.textContent = "Скопировать ответ"; }, 1500);
     },
   }, "Скопировать ответ");
-  const startOver = h("button", { onclick: () => { s.runId = null; request.value = ""; conversation.replaceChildren(empty); actions.hidden = true; followBox.hidden = true; request.focus(); } }, "Новая задача");
-  actions.append(copyButton, startOver);
+  const startOver = h("button", { onclick: () => { s.runId = null; request.value = ""; conversation.replaceChildren(empty); actions.hidden = true; followBox.hidden = true; checkSlot.replaceChildren(); request.focus(); } }, "Новая задача");
+  const checkSlot = h("div");
+  const checkButton = h("button", { onclick: () => checkSlot.replaceChildren(...(checkSlot.firstChild ? [] : [textToolsPanel(answer)])) }, "Проверить текст");
+  actions.append(copyButton, checkButton, startOver);
 
   request.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run(); });
   followUp.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendFollowUp(); });
@@ -868,7 +1060,7 @@ async function studioPage() {
             option(usePlaybook, "Правила вирусных рилсов", "Проверенные правила вирусных рилсов: сильный хук в первые 3 секунды, без приветствий, один призыв к действию.")),
           postSlot,
           h("div", { class: "row" }, runButton, h("span", { class: "muted small" }, "⌘ + Enter — запустить с клавиатуры"))),
-        h("div", { class: "panel stack" }, conversation, live, actions, followBox))),
+        h("div", { class: "panel stack" }, conversation, live, actions, checkSlot, followBox))),
   );
 }
 
@@ -1133,14 +1325,20 @@ async function settingsPage() {
   };
   const field = (label, el, hint) => h("div", {}, h("label", {}, label), el, hint ? h("div", { class: "muted small" }, hint) : null);
   await check();
-  return h("div", {}, h("h1", {}, "Настройки"),
+  return h("div", {},
+    pageIntro("settings", "Настройки", "Подключение вашего Instagram и технические параметры. Обычно здесь нужно сделать только первый шаг.", [
+      "Проще всего — «Вход через Instagram»: укажите App ID и секрет приложения Meta, нажмите кнопку и вставьте адрес, на который вас вернёт Instagram.",
+      "Если токен уже есть — вставьте его в поле «Access token Instagram» и нажмите «Сохранить».",
+      "«Проверить подключение» покажет, видит ли приложение ваш аккаунт. Токен продлевается сам раз в неделю.",
+      "Остальные поля можно не трогать: значения по умолчанию подходят.",
+    ]),
     instagramLoginPanel(s, check),
     h("div", { class: "panel stack", style: "margin-top:12px" },
       field("Access token Instagram", token, s.tokenUpdatedAt ? `Обновлён ${date(s.tokenUpdatedAt)}. Продлевается автоматически раз в неделю, пока приложение запущено.` : "Как получить — в README, раздел «Подключение Instagram»."),
-      field("Версия Graph API", fields.apiVersion),
-      field("Язык ответов AI", fields.language),
+      field("Версия Graph API", fields.apiVersion, "Можно не менять."),
+      field("Язык ответов AI", fields.language, "На каком языке скиллы AI-студии пишут ответы."),
       field("Публичный адрес приложения", fields.publicBaseUrl, "Нужен только чтобы публиковать фото с диска: Instagram скачивает их по ссылке."),
-      field("Путь к claude CLI", fields.claudeBin),
+      field("Путь к claude CLI", fields.claudeBin, "Где лежит программа Claude Code, через которую работают скиллы. Обычно находится сама."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), h("button", { onclick: () => check() }, "Проверить подключение"), s.hasToken ? h("button", { onclick: refresh }, "Продлить токен") : null, s.hasToken ? h("button", { onclick: forget }, "Удалить токен") : null),
       status));
 }
@@ -1158,8 +1356,12 @@ async function playbookPage() {
   return h(
     "div",
     {},
-    h("h1", {}, "Плейбук"),
-    h("p", { class: "muted" }, `${p.source.title}. ${p.source.sample}; ${p.source.breakout}.`),
+    pageIntro("playbook", "Плейбук", `Правила вирусных рилсов из книги «${p.source.title}» — ими пользуются скиллы AI-студии, по ним проверяются ваши тексты.`, [
+      "Вставьте первую фразу и подпись в «Проверить перед публикацией» — замечания появятся сразу.",
+      "Десять правил и таблицы ниже — шпаргалка: какие форматы и хуки чаще взлетают и почему.",
+      "Скоркарта считается для каждого поста во вкладке «Публикации».",
+    ]),
+    h("p", { class: "muted small" }, `${p.source.sample}; ${p.source.breakout}.`),
     h("p", { class: hasFullText ? "ok small" : "muted small" }, hasFullText
       ? "Полный текст вашей копии книги (data/playbook) передаётся скиллам вместе с правилами."
       : "Скиллам передаются правила ниже. Чтобы добавить полный текст своей копии, положите его в data/playbook/viral-reels-playbook.txt."),
@@ -1345,8 +1547,12 @@ async function trialsPage() {
       await render();
     };
     container.replaceChildren(
-      h("h1", {}, "Trial Reels"),
-      h("p", { class: "muted" }, "Пробные рилсы видят только те, кто на вас не подписан, — это проверка на незнакомцах без риска для профиля. Музыку из библиотеки Instagram через API прикрепить нельзя: звук должен быть уже в видео. Публикация идёт, пока приложение запущено."),
+      pageIntro("trials", "Trial Reels", "Пробные рилсы видят только те, кто на вас не подписан: так идею можно проверить на незнакомцах без риска для профиля.", [
+        "«Варианты старых рилсов» делают новую версию уже вышедшего рилса: новый хук, темп, звук, субтитры или повторный показ. Посмотрите результат и поставьте в очередь.",
+        "Слоты — время дня, когда очередь публикует следующий рилс. Рилсы выходят в ближайший свободный слот.",
+        "«Выпуск вручную» — вы сами решаете в приложении Instagram, показать ли рилс подписчикам. «Авто, если зайдёт» — Instagram покажет его подписчикам сам, если он хорошо пойдёт.",
+        "Музыку из библиотеки Instagram через API прикрепить нельзя: звук должен быть уже в видео. Публикация идёт, пока приложение запущено.",
+      ]),
       variants,
       h("h2", {}, "Слоты и своя очередь"),
       slotsPanel(slots),
@@ -1715,7 +1921,7 @@ function sortableTable(rows, columns, initial) {
   const render = () => {
     const sorted = [...rows].sort((a, b) => (valueOf(a) === valueOf(b) ? 0 : (valueOf(a) < valueOf(b) ? 1 : -1) * (desc ? 1 : -1)));
     const head = columns.map((c) =>
-      h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => { desc = c.key === key ? !desc : true; key = c.key; render(); } }, c.label, c.key === key ? (desc ? " ▼" : " ▲") : ""),
+      h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => { desc = c.key === key ? !desc : true; key = c.key; render(); } }, term(c.label), c.key === key ? (desc ? " ▼" : " ▲") : ""),
     );
     const body = (all ? sorted : sorted.slice(0, PAGE_ROWS)).map((r) =>
       h("tr", {}, h("td", { class: "post-cell" }, postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)} `, trialMark(r))), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
@@ -2002,7 +2208,14 @@ async function analyticsPage() {
     }
   }
   load();
-  return h("div", {}, h("h1", {}, "Аналитика"), h("p", { class: "muted lead" }, "Что работает, что нет и что делать дальше."), controls, body);
+  return h("div", {},
+    pageIntro("analytics", "Аналитика", "Что работает, что нет и что делать дальше.", [
+      "Вкладки: Рост — подписчики; Контент — все посты; Рилсы — досмотры и хуки; Reels AI — разбор самих видео; Посты — фото и карусели; Аудитория — кто вас смотрит; Время — когда публиковать; Охват — откуда приходят зрители.",
+      "«Период» меняет все цифры вкладки.",
+      "Таблицы сортируются нажатием на заголовок столбца, ссылки открывают пост в Instagram.",
+      "Наведите на подчёркнутое слово — появится объяснение.",
+    ]),
+    controls, body);
 }
 
 const PAGES = { overview: overviewPage, analytics: analyticsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
