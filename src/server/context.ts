@@ -28,6 +28,8 @@ export interface Config {
   tools?: Partial<MediaTools>;
   /** Python for the plugin's scripts; default python3 from PATH. */
   python?: string;
+  /** The page's files; default public/ of the app. */
+  publicDir?: string;
 }
 
 export const DEFAULTS = { apiVersion: "v23.0", language: "Russian", redirectUri: "https://localhost/ig-studio/callback" } as const;
@@ -52,6 +54,8 @@ export interface Context {
   source(): InstagramSource;
   graph(): GraphSource | null;
   runner(): SkillRunner;
+  /** Ids of the skill runs Claude is still working on. */
+  activeRuns: Set<string>;
   insights(posts: Post[]): Promise<Record<string, PostInsights>>;
   setting(key: SettingKey): string;
   storeToken(token: string | null): void;
@@ -161,6 +165,7 @@ export function createContext(config: Config): Context {
   const graph = graphFactory(store, setting, config.fetch);
   const source = () => graph() ?? demo;
   const cache = insightsCache(store, source, now);
+  const activeRuns = new Set<string>();
 
   function storeToken(token: string | null): void {
     store.setSetting("token", token || null);
@@ -183,7 +188,9 @@ export function createContext(config: Config): Context {
         workspace,
         language: setting("language"),
         spawn: config.spawn,
+        active: activeRuns,
       }),
+    activeRuns,
     insights: cache.load,
     recordViews: viewRecorder(store, source, cache.load, now),
     playbook: () => readPlaybook(config.dataDir),

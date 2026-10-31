@@ -895,6 +895,26 @@ async function runInLane(skill, path, body, shown) {
   laneChanged(skill);
 }
 
+/**
+ * Follows a run Claude is still working on that this page did not start — after a reload, or from
+ * another tab — by asking the server until it is done, then shows the answer in the skill's lane.
+ */
+function followServerRun(r) {
+  const l = lane(r.skill);
+  if (l.status === "running") return;
+  Object.assign(l, { status: "running", turns: r.turns, runId: r.id, sessionId: r.sessionId, live: "", steps: ["Работает на сервере"], started: Date.parse(r.updatedAt), expected: typicalMs(knownRuns, r.skill), error: null, unseen: false });
+  laneChanged(r.skill);
+  const poll = async () => {
+    const now = await api(`/api/ai/runs/${r.id}`).catch(() => null);
+    if (now?.running) return setTimeout(poll, SERVER_RUN_POLL_MS);
+    Object.assign(l, now ? { status: "done", turns: now.turns, sessionId: now.sessionId } : { status: "error", error: "Не удалось узнать, чем закончился запрос" });
+    l.unseen = state.studio.skill !== r.skill || !document.querySelector(".studio");
+    laneChanged(r.skill);
+  };
+  setTimeout(poll, SERVER_RUN_POLL_MS);
+}
+const SERVER_RUN_POLL_MS = 3000;
+
 /** The app menu shows how many skills are working, wherever the user is. */
 function updateStudioNav() {
   const link = document.querySelector('#nav a[data-page="studio"]');
@@ -1074,6 +1094,7 @@ async function studioPage() {
 
   async function refreshHistory() {
     knownRuns = await api("/api/ai/runs").catch(() => knownRuns);
+    knownRuns.filter((r) => r.running).forEach(followServerRun);
     historyBox.replaceChildren(...(knownRuns.length
       ? knownRuns.map((r) => h("button", { onclick: () => openRun(r) }, h("div", {}, r.title || r.skill), h("div", { class: "muted small" }, `${SKILL_LABELS[r.skill] ?? r.skill} · ${date(r.updatedAt)}`)))
       : [h("p", { class: "muted small" }, "Здесь будут ваши прошлые запросы.")]));
@@ -2343,6 +2364,26 @@ themeSelect.addEventListener("change", () => {
   }
 });
 
+/** Offers a reload when the app's page has changed since this tab loaded it. */
+function watchVersion() {
+  let loaded = null;
+  const check = async () => {
+    const { version } = await api("/api/version").catch(() => ({ version: null }));
+    if (!version) return;
+    loaded ??= version;
+    if (version === loaded || document.querySelector(".update-toast")) return;
+    const working = runningLanes().length;
+    document.body.append(h("div", { class: "update-toast", role: "status" },
+      h("div", {}, h("strong", {}, "Приложение обновилось"),
+        h("div", { class: "small" }, working ? "Обновите страницу, чтобы получить новое. Запросы AI-студии продолжат работать на сервере и снова появятся в своих скиллах." : "Обновите страницу, чтобы получить новое.")),
+      h("button", { class: "primary", onclick: () => location.reload() }, "Обновить")));
+  };
+  check();
+  setInterval(check, 30_000);
+  window.addEventListener("focus", check);
+}
+
 window.addEventListener("hashchange", route);
+watchVersion();
 api("/api/status").then(renderAccount).catch(() => {});
 route();

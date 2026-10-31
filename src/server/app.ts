@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import express, { type ErrorRequestHandler, type Response } from "express";
 import multer from "multer";
@@ -82,6 +82,16 @@ function uploader(dir: string): multer.Multer {
 
 const firstCaptionLine = (caption: string) => caption.split("\n")[0]!.trim();
 
+const PAGE_FILES = ["index.html", "app.js", "styles.css"];
+
+/** The page files' sizes and change times, as one short string. */
+function pageVersion(dir: string): string {
+  return PAGE_FILES.map((f) => {
+    const s = statSync(join(dir, f), { throwIfNoEntry: false });
+    return s ? `${s.size.toString(36)}.${Math.floor(s.mtimeMs).toString(36)}` : "-";
+  }).join("-");
+}
+
 /** hookscore.py on each caption's first line; without Python the list simply has no scores. */
 async function hookScores(ctx: Context, captions: string[]): Promise<Map<string, HookScore>> {
   const lines = [...new Set(captions.map(firstCaptionLine).filter(Boolean))];
@@ -138,7 +148,8 @@ export function createApp(ctx: Context): express.Express {
   const upload = uploader(ctx.uploadsDir);
 
   app.use(express.json({ limit: "1mb" }));
-  app.use(express.static(join(import.meta.dirname, "../../public")));
+  const publicDir = ctx.config.publicDir ?? join(import.meta.dirname, "../../public");
+  app.use(express.static(publicDir));
   app.use("/media", express.static(ctx.uploadsDir));
   app.use("/vendor/marked", express.static(join(import.meta.dirname, "../../node_modules/marked/lib")));
 
@@ -330,14 +341,20 @@ export function createApp(ctx: Context): express.Express {
     res.end();
   });
 
+  // `running`: Claude is still working on it, so a page opened or reloaded meanwhile can follow it.
   app.get("/api/ai/runs", (_req, res) => {
-    res.json(ctx.store.runs(50));
+    res.json(ctx.store.runs(50).map((run) => ({ ...run, running: ctx.activeRuns.has(run.id) })));
   });
 
   app.get("/api/ai/runs/:id", (req, res) => {
     const run = ctx.store.run(req.params.id);
     if (!run) throw new BadRequest("Нет такого запуска");
-    res.json(run);
+    res.json({ ...run, running: ctx.activeRuns.has(run.id) });
+  });
+
+  /** Changes whenever a page file changes, so an open page can offer to reload. */
+  app.get("/api/version", (_req, res) => {
+    res.json({ version: pageVersion(publicDir) });
   });
 
   app.get("/api/voice", (_req, res) => {

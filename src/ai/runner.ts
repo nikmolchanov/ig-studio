@@ -21,6 +21,8 @@ export interface RunnerOptions {
   workspace: string;
   language: string;
   spawn?: Spawn;
+  /** Ids of the runs Claude is still working on, shared by every runner of the app. */
+  active?: Set<string>;
 }
 
 const defaultSpawn: Spawn = (bin, args, opts) => nodeSpawn(bin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] });
@@ -32,7 +34,7 @@ export class SkillRunner {
 
   constructor(store: Store, opts: RunnerOptions) {
     this.store = store;
-    this.opts = { ...opts, spawn: opts.spawn ?? defaultSpawn };
+    this.opts = { ...opts, spawn: opts.spawn ?? defaultSpawn, active: opts.active ?? new Set() };
   }
 
   async start(skill: SkillId, request: string, context: string, onEvent: (e: StreamEvent) => void, guidelines = ""): Promise<AiRun> {
@@ -51,10 +53,11 @@ export class SkillRunner {
     run.turns.push({ role: "user", text: shown });
     this.store.saveRun(run);
     const args = buildArgs({ prompt, pluginDir: this.opts.pluginDir, sessionId: run.sessionId, language: this.opts.language });
+    this.opts.active.add(run.id);
     const answer = await this.execute(args, (e) => {
       if (e.type === "session") run.sessionId = e.id;
       onEvent(e);
-    });
+    }).finally(() => this.opts.active.delete(run.id));
     run.turns.push({ role: "assistant", text: answer });
     run.updatedAt = new Date();
     this.store.saveRun(run);
