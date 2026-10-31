@@ -90,6 +90,13 @@ describe("Media", () => {
     expect(existsSync(join(own, "data", "tools", "render-text"))).toBe(true);
   });
 
+  it("measures motion, colour and cuts in one ffmpeg pass", async () => {
+    const log = "frame:0 pts:0 pts_time:0\nlavfi.signalstats.YAVG=60\nlavfi.signalstats.SATAVG=9\nlavfi.signalstats.YDIF=0.5\nlavfi.scd.time=0\n";
+    const { exec, calls } = fakeExec({ ffmpeg: log });
+    expect(await new Media(tools(dir), exec, fetch).signals("in.mp4")).toEqual([{ t: 0, motion: 0.5, saturation: 9, brightness: 60, cut: true }]);
+    expect(calls).toEqual([["ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", "in.mp4", "-vf", "scale=320:-2,signalstats,scdet=threshold=5,metadata=mode=print:file=-", "-an", "-f", "null", "-"]]]);
+  });
+
   it("renders with ffmpeg", async () => {
     const { exec, calls } = fakeExec();
     await new Media(tools(dir), exec, fetch).render(["-y", "-i", "a", "b"]);

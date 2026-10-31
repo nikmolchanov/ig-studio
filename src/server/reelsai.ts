@@ -18,7 +18,9 @@ import {
   type ReelAnalysis,
   type ReelsSummary,
 } from "../domain/reelsai.ts";
+import { videoFacts, type VideoFacts } from "../domain/signals.ts";
 import type { Post } from "../domain/types.ts";
+import { captionEvents } from "../domain/variants.ts";
 import type { Context } from "./context.ts";
 import { BadRequest } from "./http.ts";
 import { hasSource, reelRows, sourceFile } from "./variants.ts";
@@ -36,15 +38,25 @@ async function picksNow(ctx: Context): Promise<{ picks: Pick[]; posts: Map<strin
   return { picks: pickForReview(review, ctx.now(), PER_GROUP), posts, medianViews: median(rows.flatMap((r) => (r.views === null ? [] : [r.views]))) };
 }
 
-/** Frames of the reel's video, or its cover alone when only the cover is at hand. */
-async function framesOf(ctx: Context, post: Post, dir: string): Promise<Frame[]> {
+/** Whether the reel has speech: null when it cannot be checked. */
+async function speechIn(ctx: Context, video: string, hasAudio: boolean, dir: string): Promise<boolean | null> {
+  if (!hasAudio) return false;
+  const speech = await ctx.media.transcribe(video, dir);
+  return speech === null ? null : captionEvents(speech).length > 0;
+}
+
+/** Frames of the reel's video with what ffmpeg and whisper measured, or its cover alone when only the cover is at hand. */
+async function framesOf(ctx: Context, post: Post, dir: string): Promise<{ frames: Frame[]; facts?: VideoFacts }> {
   if (hasSource(ctx, post)) {
     const video = await sourceFile(ctx, post);
-    return ctx.media.frames(video, frameTimes((await ctx.media.probe(video)).duration, FRAMES), dir);
+    const info = await ctx.media.probe(video);
+    const cuts = (await ctx.media.signals(video)).filter((s) => s.cut && s.t > 0).map((s) => s.t);
+    const facts = videoFacts(cuts, info.duration, await speechIn(ctx, video, info.hasAudio, dir));
+    return { frames: await ctx.media.frames(video, frameTimes(info.duration, FRAMES), dir), facts };
   }
   if (!post.thumbnailUrl) throw new Error(`«${post.caption.split("\n")[0]}»: нет видео и обложки — загрузите исходник на вкладке Trial Reels`);
   await ctx.media.download(post.thumbnailUrl, join(dir, "cover.jpg"));
-  return [{ file: "cover.jpg", at: 0 }];
+  return { frames: [{ file: "cover.jpg", at: 0 }] };
 }
 
 class ReelsAiJob {
@@ -87,8 +99,8 @@ class ReelsAiJob {
     mkdirSync(work, { recursive: true });
     const dir = mkdtempSync(join(work, "ai-"));
     try {
-      const frames = await framesOf(this.ctx, post, dir);
-      const answer = await this.ctx.ask(reelPrompt({ group: pick.group, row: pick.row, medianViews, frames }), dir);
+      const { frames, facts } = await framesOf(this.ctx, post, dir);
+      const answer = await this.ctx.ask(reelPrompt({ group: pick.group, row: pick.row, medianViews, frames, facts }), dir);
       this.ctx.store.saveAnalysis(post.id, parseJsonAnswer(answer, reelAnalysisSchema), this.ctx.now());
     } finally {
       rmSync(dir, { recursive: true, force: true });

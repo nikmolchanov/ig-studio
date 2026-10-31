@@ -8,6 +8,7 @@ import { z } from "zod";
 import { postRows, type PostRow } from "../domain/analytics.ts";
 import { median } from "../domain/metrics.ts";
 import { hookChoiceSchema, hookPrompt, parseJsonAnswer } from "../domain/reelsai.ts";
+import { hookCandidates } from "../domain/signals.ts";
 import type { Post } from "../domain/types.ts";
 import {
   pickCandidates,
@@ -26,7 +27,9 @@ import { scheduleTrials } from "./trials.ts";
 
 const POSTS = 100;
 const CANDIDATES = 24;
-const HOOK_FRAMES = 30;
+/** Claude sees the most promising moments only, measured by ffmpeg, instead of a frame every second. */
+const HOOK_CANDIDATES = 8;
+const HOOK_SECOND_LOOK = 1.5;
 const SAFE_NAME = /^[\w.-]+$/;
 
 const dirs = (ctx: Context) => ({
@@ -69,7 +72,10 @@ interface Job {
 }
 
 async function hookStep(ctx: Context, { variant, src, info, dir }: Job): Promise<Step> {
-  const times = Array.from({ length: Math.min(HOOK_FRAMES, Math.max(1, Math.floor(info.duration))) }, (_, i) => i);
+  const candidates = hookCandidates(await ctx.media.signals(src), info.duration, HOOK_CANDIDATES);
+  if (!candidates.length) throw new Error("Ролик слишком короткий, чтобы переставить начало");
+  // Two frames per candidate: where it starts and a moment later, so Claude sees the movement.
+  const times = candidates.flatMap((t) => [t, t + HOOK_SECOND_LOOK].filter((x) => x < info.duration));
   const frames = await ctx.media.frames(src, times, dir);
   const choice = parseJsonAnswer(await ctx.ask(hookPrompt(variant.sourceCaption, frames), dir), hookChoiceSchema);
   return { extra: { hookStart: choice.start }, note: `Начало с ${choice.start} с: ${choice.reason}` };

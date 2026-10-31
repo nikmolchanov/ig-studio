@@ -1,5 +1,6 @@
 // Trial variants of reels the creator already made: which variant fits a reel,
 // and the ffmpeg arguments that make it. Rendering itself runs in src/media.
+import { plural } from "./words.ts";
 
 export const VARIANT_KINDS = ["hook", "pacing", "audio", "subtitle", "reshare"] as const;
 export type VariantKind = (typeof VARIANT_KINDS)[number];
@@ -104,12 +105,6 @@ export function titleEvent(caption: string, duration: number): TextEvent | null 
   const text = sentence.length > TITLE_MAX ? `${sentence.slice(0, TITLE_MAX - 1)}…` : sentence;
   return { start: 0, end: Math.min(HOOK_SECONDS, duration), text, style: "title" };
 }
-
-const plural = (n: number, one: string, few: string, many: string): string => {
-  const [tens, units] = [n % 100, n % 10];
-  if (units === 1 && tens !== 11) return one;
-  return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? few : many;
-};
 
 /**
  * What goes on screen for the subtitle variant: the speech, or, without speech, the caption's first

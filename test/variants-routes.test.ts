@@ -13,6 +13,12 @@ import { createContext } from "../src/server/context.ts";
 
 const now = new Date("2026-10-27T12:00:00Z");
 const PROBE = JSON.stringify({ streams: [{ codec_type: "video", width: 1080, height: 1920 }, { codec_type: "audio" }], format: { duration: "20" } });
+/** Four quiet seconds, then cuts at 6 and 12 seconds. */
+const SIGNALS = Array.from({ length: 40 }, (_, i) => {
+  const t = i / 2;
+  const cut = t === 6 || t === 12;
+  return `frame:${i} pts:${i} pts_time:${t}\nlavfi.signalstats.YAVG=60\nlavfi.signalstats.SATAVG=${t >= 6 && t < 12 ? 14 : 9}\nlavfi.signalstats.YDIF=${cut ? 12 : 0.2}${cut ? `\nlavfi.scd.time=${t}` : ""}`;
+}).join("\n");
 
 const ANSWERS: [string, object][] = [
   ['"hookScore"', { hook: "кратер сверху", hookScore: 7, pacing: "ровно", visuals: "яркая вода", onScreenText: "нет", verdict: "сильный первый кадр", fix: "короче" }],
@@ -27,6 +33,7 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
   const exec: Exec = async (bin, args) => {
     runs.push([bin, args]);
     if (bin === "ffprobe") return { stdout: PROBE, stderr: "" };
+    if (bin === "ffmpeg" && args.includes("-vf") && args[args.indexOf("-vf") + 1]!.includes("signalstats")) return { stdout: SIGNALS, stderr: "" };
     if (bin === "ffmpeg") writeFileSync(args.at(-1)!, "video");
     if (bin.endsWith("swiftc")) writeFileSync(args[args.indexOf("-o") + 1]!, "bin");
     if (bin.endsWith("render-text")) writeFileSync(args[0]!, "png");
@@ -97,7 +104,11 @@ describe("making variants", () => {
     const [v] = (await list(app)).variants;
     expect(v).toMatchObject({ id: ids[0], status: "ready", kind: "hook", sourceId: "demo-4", error: null, note: "Начало с 6 с: Кратер сверху" });
     expect(existsSync(join(ctx.uploadsDir, v!.file!))).toBe(true);
-    expect(asked[0]!.prompt).toContain("f19.jpg (19 с)");
+    // Only the candidates are shown: each shot's start and the liveliest windows, two frames each.
+    const frames = [...asked[0]!.prompt.matchAll(/f\d+\.jpg \(([\d.]+) с\)/g)].map((m) => Number(m[1]));
+    expect(frames).toEqual(expect.arrayContaining([6, 7.5, 12, 13.5]));
+    expect(frames.length).toBeLessThanOrEqual(16);
+    expect(frames.length).toBeLessThan(20);
     expect(runs.some(([bin, args]) => bin === "ffmpeg" && args.join(" ").includes("trim=start=6:end=9"))).toBe(true);
     expect((await list(app)).candidates.find((c) => c.id === "demo-4")?.used).toBe(true);
   });
@@ -214,6 +225,7 @@ describe("Reels AI", () => {
     expect(body.errors).toEqual([]);
     expect(asked.filter((a) => a.prompt.includes('"hookScore"'))).toHaveLength(9);
     expect(asked[0]!.prompt).toContain("f09.jpg");
+    expect(asked[0]!.prompt).toContain("Измерено: 3 плана, средний 6.7 с, самый длинный 8 с, первая склейка на 6 с; речь не проверялась.");
 
     const before = asked.length;
     await request(app).post("/api/analytics/reels-ai/run").expect(202);

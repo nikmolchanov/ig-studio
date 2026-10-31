@@ -1,6 +1,8 @@
 // Reels AI: Claude looks at frames of the account's best, middle and worst reels and says what works.
 import { z, type ZodType } from "zod";
+import type { VideoFacts } from "./signals.ts";
 import type { Surface } from "./types.ts";
+import { plural } from "./words.ts";
 
 const DAY_MS = 86_400_000;
 const PERIOD_DAYS = 90;
@@ -84,11 +86,20 @@ function numbers(row: ReviewRow, medianViews: number | null): string {
   return parts.join(", ");
 }
 
+const SPEECH = { true: "есть речь", false: "речи нет", null: "речь не проверялась" } as const;
+
+/** What ffmpeg and whisper measured, so Claude does not have to judge the pace from stills. */
+function measured(f: VideoFacts): string {
+  const cut = f.firstCut === null ? "склеек нет" : `первая склейка на ${f.firstCut} с`;
+  return `Измерено: ${f.shots} ${plural(f.shots, "план", "плана", "планов")}, средний ${f.avgShot} с, самый длинный ${f.longestShot} с, ${cut}; ${SPEECH[String(f.speech) as keyof typeof SPEECH]}.`;
+}
+
 /** One reel, one question: what the frames show about its hook, pace and pictures, and how to fix it. */
-export function reelPrompt({ group, row, medianViews, frames }: { group: Group; row: ReviewRow; medianViews: number | null; frames: Frame[] }): string {
+export function reelPrompt({ group, row, medianViews, frames, facts }: { group: Group; row: ReviewRow; medianViews: number | null; frames: Frame[]; facts?: VideoFacts }): string {
   return [
     `Это один из ${GROUP_NAMES[group][0]} рилсов аккаунта за 90 дней: ${numbers(row, medianViews)}.`,
     `Подпись: «${firstLine(row.caption)}».`,
+    ...(facts ? [measured(facts)] : []),
     "Прочитай кадры из этой папки (время от начала ролика):",
     frameList(frames),
     "Оцени по кадрам, почему рилс сработал так, как сработал: первый кадр и первые 3 секунды, темп смены планов, картинку, текст на экране.",

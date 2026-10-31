@@ -66,6 +66,15 @@ describe("prompts", () => {
     expect(reelPrompt({ group: "top", row: row("y", null, 1, { skipRate: null, avgWatchMs: null }), medianViews: null, frames })).toContain("лучших");
     expect(reelPrompt({ group: "top", row: row("y", null), medianViews: 300, frames })).not.toContain("×");
   });
+  it("gives Claude the measured shots and speech, when measured", () => {
+    const facts = { shots: 4, avgShot: 4, longestShot: 4.5, firstCut: 4, speech: false };
+    expect(reelPrompt({ group: "top", row: row("x", 100), medianViews: 100, frames, facts })).toContain("Измерено: 4 плана, средний 4 с, самый длинный 4.5 с, первая склейка на 4 с; речи нет.");
+    expect(reelPrompt({ group: "top", row: row("x", 100), medianViews: 100, frames, facts: { ...facts, shots: 1, firstCut: null, speech: null } })).toContain("Измерено: 1 план, средний 4 с, самый длинный 4.5 с, склеек нет; речь не проверялась.");
+    expect(reelPrompt({ group: "top", row: row("x", 100), medianViews: 100, frames, facts: { ...facts, shots: 5, speech: true } })).toContain("5 планов");
+    expect(reelPrompt({ group: "top", row: row("x", 100), medianViews: 100, frames, facts: { ...facts, speech: true } })).toContain("есть речь");
+    expect(reelPrompt({ group: "top", row: row("x", 100), medianViews: 100, frames })).not.toContain("Измерено");
+  });
+
   it("asks for the strongest three seconds", () => {
     const text = hookPrompt("Villa on the cliff", frames);
     expect(text).toContain('"start"');

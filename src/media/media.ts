@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Frame } from "../domain/reelsai.ts";
+import { parseSignals, type FrameSignal } from "../domain/signals.ts";
 import type { MediaInfo, TextStyle } from "../domain/variants.ts";
 import type { Exec } from "./exec.ts";
 
@@ -20,6 +21,8 @@ export interface MediaTools {
 }
 
 const FRAME_WIDTH = 360;
+/** scdet's score for a real cut in drone footage is ~9–12, noise stays under 1; 10 missed real cuts. */
+const CUT_THRESHOLD = 5;
 /** Font sizes for a 1080-wide video; narrower videos get them scaled down. */
 const FONT_SIZE: Record<TextStyle, number> = { title: 78, caption: 58 };
 const BASE_WIDTH = 1080;
@@ -67,6 +70,13 @@ export class Media {
       frames.push({ file: name, at });
     }
     return frames;
+  }
+
+  /** Motion, colour, brightness and scene cuts of every frame, in one pass. */
+  async signals(file: string): Promise<FrameSignal[]> {
+    const filters = `scale=320:-2,signalstats,scdet=threshold=${CUT_THRESHOLD},metadata=mode=print:file=-`;
+    const { stdout } = await this.exec(this.tools.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", file, "-vf", filters, "-an", "-f", "null", "-"]);
+    return parseSignals(stdout);
   }
 
   async render(args: string[]): Promise<void> {
