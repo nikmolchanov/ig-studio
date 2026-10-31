@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SkillRunner, type Spawn } from "../ai/runner.ts";
+import { PluginScripts } from "../ai/scripts.ts";
 import { askWithFiles } from "../ai/vision.ts";
 import { describePlaybook } from "../domain/playbook.ts";
 import type { Post, PostInsights } from "../domain/types.ts";
@@ -25,6 +26,8 @@ export interface Config {
   fetch?: typeof fetch;
   exec?: Exec;
   tools?: Partial<MediaTools>;
+  /** Python for the plugin's scripts; default python3 from PATH. */
+  python?: string;
 }
 
 export const DEFAULTS = { apiVersion: "v23.0", language: "Russian", redirectUri: "https://localhost/ig-studio/callback" } as const;
@@ -58,6 +61,8 @@ export interface Context {
   /** The playbook guidelines, with the user's copy of the book appended when data/playbook has it. */
   playbook(): { text: string; hasFullText: boolean };
   media: Media;
+  /** The instagram-agent plugin's own text checks, run without Claude. */
+  scripts: PluginScripts;
   /** Asks the local claude CLI a one-shot question; it may read the files in `cwd` (frames). */
   ask(prompt: string, cwd: string): Promise<string>;
 }
@@ -136,6 +141,10 @@ function readPlaybook(dataDir: string): { text: string; hasFullText: boolean } {
   return { text: describePlaybook(full), hasFullText: full !== null };
 }
 
+function scriptsFor(config: Config): PluginScripts {
+  return new PluginScripts({ pluginDir: config.pluginDir, python: config.python ?? "python3", workDir: join(config.dataDir, "work"), exec: config.exec ?? runTool });
+}
+
 /** Real tools unless the config brings its own (tests do). */
 function mediaFor(config: Config): Media {
   return new Media(mediaTools(config.dataDir, config.tools), config.exec ?? runTool, config.fetch ?? globalThis.fetch);
@@ -179,6 +188,7 @@ export function createContext(config: Config): Context {
     recordViews: viewRecorder(store, source, cache.load, now),
     playbook: () => readPlaybook(config.dataDir),
     media: mediaFor(config),
+    scripts: scriptsFor(config),
     ask: (prompt, cwd) => askWithFiles({ claudeBin: setting("claudeBin"), cwd, prompt, spawn: config.spawn }),
     setting,
     storeToken,

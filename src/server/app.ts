@@ -5,6 +5,7 @@ import express, { type ErrorRequestHandler, type Response } from "express";
 import multer from "multer";
 import { z, ZodError } from "zod";
 import { describeAccount, describeComments } from "../ai/prompt.ts";
+import type { HookScore } from "../ai/scripts.ts";
 import type { StreamEvent } from "../ai/stream.ts";
 import { bestTimes, rankPosts } from "../domain/metrics.ts";
 import { lintCaption, lintOpening, PLAYBOOK, scorePosts, THRESHOLDS } from "../domain/playbook.ts";
@@ -16,6 +17,7 @@ import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth
 import type { Context } from "./context.ts";
 import { registerAnalyticsRoutes } from "./analytics.ts";
 import { registerReelsAiRoutes } from "./reelsai.ts";
+import { registerTextRoutes } from "./text.ts";
 import { registerVariantRoutes } from "./variants.ts";
 import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
 import { registerTrialRoutes } from "./trials.ts";
@@ -76,6 +78,15 @@ function uploader(dir: string): multer.Multer {
     storage: multer.diskStorage({ destination: dir, filename: (_req, file, cb) => cb(null, safeName(file.originalname)) }),
     limits: { fileSize: 1024 ** 3 },
   });
+}
+
+const firstCaptionLine = (caption: string) => caption.split("\n")[0]!.trim();
+
+/** hookscore.py on each caption's first line; without Python the list simply has no scores. */
+async function hookScores(ctx: Context, captions: string[]): Promise<Map<string, HookScore>> {
+  const lines = [...new Set(captions.map(firstCaptionLine).filter(Boolean))];
+  const scores = await ctx.scripts.hookscore(lines).catch((): HookScore[] => []);
+  return new Map(scores.map((h) => [h.hook, h]));
 }
 
 async function accountContext(ctx: Context): Promise<string> {
@@ -198,7 +209,12 @@ export function createApp(ctx: Context): express.Express {
     const byDate = new Map(posts.map((p, i) => [p.id, i]));
     const ranked = rankPosts(posts, await ctx.insights(posts));
     const cards = scorePosts(ranked);
-    res.json(ranked.map((r, rank) => ({ ...r, rank: rank + 1, scorecard: cards[r.post.id] })).sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!));
+    const hooks = await hookScores(ctx, ranked.map((r) => r.post.caption));
+    res.json(
+      ranked
+        .map((r, rank) => ({ ...r, rank: rank + 1, scorecard: cards[r.post.id], hook: hooks.get(firstCaptionLine(r.post.caption)) ?? null }))
+        .sort((a, b) => byDate.get(a.post.id)! - byDate.get(b.post.id)!),
+    );
   });
 
   app.get("/api/auth/url", (_req, res) => {
@@ -270,6 +286,7 @@ export function createApp(ctx: Context): express.Express {
 
   registerTrialRoutes(app, ctx);
   registerVariantRoutes(app, ctx, upload);
+  registerTextRoutes(app, ctx);
   // Before the analytics tabs: /api/analytics/:tab would otherwise take "reels-ai".
   registerReelsAiRoutes(app, ctx);
   registerAnalyticsRoutes(app, ctx);
