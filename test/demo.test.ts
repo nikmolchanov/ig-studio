@@ -79,3 +79,13 @@ describe("DemoSource", () => {
     expect(containers).toHaveLength(1);
   });
 });
+
+describe("DemoSource messaging", () => {
+  it("pretends to deliver messages and that everyone follows", async () => {
+    const demo = new DemoSource(now);
+    expect(await demo.sendPrivateReply("demo-1-c3", "x")).toBe("demo-user-demo-1-c3");
+    await demo.sendMessage("demo-user-demo-1-c3", "y");
+    expect(await demo.incomingMessages("demo", now)).toEqual([]);
+    expect(await demo.followsMe("demo-user-1")).toBe(true);
+  });
+});

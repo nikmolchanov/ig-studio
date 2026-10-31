@@ -1,6 +1,6 @@
 // Deterministic fake account, used when no access token is configured.
 import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
-import type { AccountMetric, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
+import type { AccountMetric, IncomingMessage, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
 
 const DAY_MS = 86_400_000;
 const POST_COUNT = 36;
@@ -176,6 +176,22 @@ export class DemoSource implements InstagramSource {
   async publish(_request: PublishRequest, containerId: string | null, onContainer: (id: string) => void): Promise<string> {
     if (!containerId) onContainer(`demo-container-${++this.counter}`);
     return `demo-media-${++this.counter}`;
+  }
+
+  /** The demo pretends every message reaches its reader. */
+  async sendPrivateReply(commentId: string, _text: string): Promise<string> {
+    return `demo-user-${commentId}`;
+  }
+
+  async sendMessage(_userId: string, _text: string): Promise<void> {}
+
+  /** Nobody writes to the demo account; replies are simulated on the Funnels tab. */
+  async incomingMessages(_ownId: string, _since: Date): Promise<IncomingMessage[]> {
+    return [];
+  }
+
+  async followsMe(_userId: string): Promise<boolean | null> {
+    return true;
   }
 
   private makeThread(postId: string): Comment[] {

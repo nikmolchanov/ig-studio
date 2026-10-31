@@ -516,3 +516,49 @@ it("reads whether a reel was shared to followers' feed", async () => {
   expect(posts.map((p) => p.sharedToFeed)).toEqual([false, true, undefined]);
   expect(calls[0]!.url.searchParams.get("fields")).toContain("is_shared_to_feed");
 });
+
+describe("messaging", () => {
+  it("answers a comment privately and learns the person's Direct id", async () => {
+    const { graph, calls } = source({ [`POST ${G}/me/messages`]: () => ({ recipient_id: "IGSID1", message_id: "m1" }) });
+    expect(await graph.sendPrivateReply("c1", "Привет!")).toBe("IGSID1");
+    const sent = new URLSearchParams(calls[0]!.body!);
+    expect(JSON.parse(sent.get("recipient")!)).toEqual({ comment_id: "c1" });
+    expect(JSON.parse(sent.get("message")!)).toEqual({ text: "Привет!" });
+  });
+
+  it("writes to a person in Direct", async () => {
+    const { graph, calls } = source({ [`POST ${G}/me/messages`]: () => ({ recipient_id: "IGSID1", message_id: "m2" }) });
+    await graph.sendMessage("IGSID1", "Держи ссылку");
+    expect(JSON.parse(new URLSearchParams(calls[0]!.body!).get("recipient")!)).toEqual({ id: "IGSID1" });
+  });
+
+  it("reads people's messages since a moment, not its own", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me/conversations`]: () => ({
+        data: [
+          {
+            id: "conv1",
+            messages: {
+              data: [
+                { id: "m3", created_time: "2026-10-31T12:05:00+0000", from: { id: "IGSID1", username: "anna" }, message: "да" },
+                { id: "m2", created_time: "2026-10-31T12:01:00+0000", from: { id: "ME" }, message: "Привет!" },
+                { id: "m1", created_time: "2026-10-31T11:00:00+0000", from: { id: "IGSID1", username: "anna" }, message: "старое" },
+              ],
+            },
+          },
+          { id: "conv2" },
+        ],
+      }),
+    });
+    expect(await graph.incomingMessages("ME", new Date("2026-10-31T12:00:00Z"))).toEqual([{ userId: "IGSID1", text: "да", at: new Date("2026-10-31T12:05:00Z") }]);
+    expect(calls[0]!.url.searchParams.get("platform")).toBe("instagram");
+    expect(calls[0]!.url.searchParams.get("fields")).toBe("messages.limit(20){id,created_time,from,message}");
+  });
+
+  it("asks whether a person follows the account, and says null when Instagram does not tell", async () => {
+    const { graph, calls } = source({ [`GET ${G}/IGSID1`]: () => ({ id: "IGSID1", is_user_follow_business: true }), [`GET ${G}/IGSID2`]: () => ({ id: "IGSID2" }) });
+    expect(await graph.followsMe("IGSID1")).toBe(true);
+    expect(await graph.followsMe("IGSID2")).toBeNull();
+    expect(calls[0]!.url.searchParams.get("fields")).toBe("is_user_follow_business");
+  });
+});

@@ -14,6 +14,8 @@ describe("authorizeUrl", () => {
       "instagram_business_manage_insights",
       "instagram_business_manage_comments",
       "instagram_business_content_publish",
+      // Funnels write to commenters in Direct.
+      "instagram_business_manage_messages",
     ]);
   });
 });

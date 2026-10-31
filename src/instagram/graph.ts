@@ -6,7 +6,10 @@ import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, Po
 import {
   containerStatusSchema,
   errorSchema,
+  followSchema,
   idSchema,
+  parseConversations,
+  sentSchema,
   parseComment,
   parseBreakdown,
   parseDaily,
@@ -18,7 +21,7 @@ import {
   refreshSchema,
   uploadContainerSchema,
 } from "./parse.ts";
-import type { AccountMetric, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
+import type { AccountMetric, IncomingMessage, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
 
 const HOST = "https://graph.instagram.com";
 const PROFILE_FIELDS =
@@ -163,6 +166,23 @@ export class GraphSource implements InstagramSource {
     }
     await this.waitUntilFinished(id);
     return this.parse(idSchema.parse, await this.post("me/media_publish", { creation_id: id })).id;
+  }
+
+  async sendPrivateReply(commentId: string, text: string): Promise<string> {
+    return this.parse(sentSchema.parse, await this.post("me/messages", { recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }) })).recipient_id;
+  }
+
+  async sendMessage(userId: string, text: string): Promise<void> {
+    await this.post("me/messages", { recipient: JSON.stringify({ id: userId }), message: JSON.stringify({ text }) });
+  }
+
+  async incomingMessages(ownId: string, since: Date): Promise<IncomingMessage[]> {
+    const all = this.parse(parseConversations, await this.get("me/conversations", { platform: "instagram", fields: "messages.limit(20){id,created_time,from,message}" }));
+    return all.filter((m) => m.userId !== ownId && m.at.getTime() > since.getTime());
+  }
+
+  async followsMe(userId: string): Promise<boolean | null> {
+    return this.parse(followSchema.parse, await this.get(userId, { fields: "is_user_follow_business" })).is_user_follow_business ?? null;
   }
 
   async refreshToken(): Promise<{ token: string; expiresInSeconds: number }> {

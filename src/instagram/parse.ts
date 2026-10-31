@@ -168,6 +168,24 @@ export function parseComment(raw: unknown, postId: string): Comment {
   };
 }
 
+export const sentSchema = z.object({ recipient_id: z.union([z.string(), z.number()]).transform(String) });
+export const followSchema = z.object({ is_user_follow_business: z.boolean().optional() });
+
+const conversationsSchema = z.object({
+  data: z.array(
+    z.object({
+      messages: z
+        .object({ data: z.array(z.object({ created_time: z.string(), from: z.object({ id: z.string() }), message: z.string().default("") })) })
+        .default({ data: [] }),
+    }),
+  ),
+});
+
+/** Every message of every conversation, as who wrote what when. */
+export function parseConversations(raw: unknown): { userId: string; text: string; at: Date }[] {
+  return conversationsSchema.parse(raw).data.flatMap((c) => c.messages.data.map((m) => ({ userId: m.from.id, text: m.message, at: new Date(m.created_time) })));
+}
+
 export const idSchema = z.object({ id: z.union([z.string(), z.number()]).transform(String) });
 export const uploadContainerSchema = idSchema.extend({ uri: z.string().optional() });
 export const containerStatusSchema = z.object({
