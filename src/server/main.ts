@@ -19,15 +19,18 @@ const ctx = createContext({
 
 const logMessage = (label: string) => (e: unknown) => console.error(`${label}:`, e instanceof Error ? e.message : e);
 
+const app = createApp(ctx);
+
 function background(): void {
   ctx.scheduler.tick().catch((e) => console.error("scheduler:", e));
+  (app.locals.funnels as { tick(): Promise<number> }).tick().catch(logMessage("funnels"));
   ctx.refreshTokenIfOld().catch(logMessage("token refresh"));
   ctx.recordViews().catch(logMessage("view snapshots"));
 }
 
 const port = Number(process.env.PORT ?? 4321);
 const host = process.env.HOST ?? "127.0.0.1";
-createApp(ctx).listen(port, host, () => {
+app.listen(port, host, () => {
   console.log(`IG Studio: http://${host === "127.0.0.1" ? "localhost" : host}:${port}`);
   background();
   setInterval(background, TICK_MS);

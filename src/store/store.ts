@@ -2,6 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { DailyValue, PostInsights, PublishRequest, ScheduledPost, ScheduleState, ViewSnapshot } from "../domain/types.ts";
+import { funnelConfigSchema, type Contact, type ContactEvent, type Funnel, type FunnelConfig, type FunnelMode, type Stage } from "../domain/funnels.ts";
 import type { VariantKind } from "../domain/variants.ts";
 
 const SCHEMA = `
@@ -51,6 +52,27 @@ CREATE TABLE IF NOT EXISTS reel_analyses (media_id TEXT PRIMARY KEY, analysis TE
 CREATE TABLE IF NOT EXISTS post_insights (post_id TEXT PRIMARY KEY, insights TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS closed_totals (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hook_choices (source_id TEXT PRIMARY KEY, start REAL NOT NULL, reason TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS funnels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  config TEXT NOT NULL,
+  active INTEGER NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('test', 'live')),
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS funnel_contacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  funnel_id INTEGER NOT NULL,
+  comment_id TEXT NOT NULL,
+  post_id TEXT NOT NULL,
+  user_id TEXT,
+  username TEXT NOT NULL,
+  text TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('dm_sent', 'awaiting_follow', 'delivered')),
+  events TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (funnel_id, comment_id)
+);
 `;
 
 const UPSERT_VIEWS =
@@ -190,6 +212,37 @@ const JSON_TABLES = {
   post_insights: { key: "post_id", value: "insights" },
 } as const;
 type JsonTable = keyof typeof JSON_TABLES;
+
+interface FunnelRow {
+  id: number;
+  config: string;
+  active: number;
+  mode: FunnelMode;
+  created_at: number;
+}
+
+const toFunnel = (r: FunnelRow): Funnel => ({ id: r.id, config: funnelConfigSchema.parse(JSON.parse(r.config)), active: r.active === 1, mode: r.mode, createdAt: new Date(r.created_at) });
+
+interface ContactRow {
+  id: number;
+  funnel_id: number;
+  comment_id: string;
+  post_id: string;
+  user_id: string | null;
+  username: string;
+  text: string;
+  stage: Stage;
+  events: string;
+  created_at: number;
+  updated_at: number;
+}
+
+function toContact(r: ContactRow): Contact {
+  const events = (JSON.parse(r.events) as { at: number; kind: ContactEvent["kind"]; text: string }[]).map((e) => ({ ...e, at: new Date(e.at) }));
+  return { id: r.id, funnelId: r.funnel_id, commentId: r.comment_id, postId: r.post_id, userId: r.user_id, username: r.username, text: r.text, stage: r.stage, events, createdAt: new Date(r.created_at), updatedAt: new Date(r.updated_at) };
+}
+
+const eventsJson = (events: ContactEvent[]) => JSON.stringify(events.map((e) => ({ ...e, at: e.at.getTime() })));
 
 export class Store {
   private readonly db: DatabaseSync;
@@ -404,5 +457,66 @@ export class Store {
 
   forgetHookChoice(sourceId: string): void {
     this.db.prepare("DELETE FROM hook_choices WHERE source_id = ?").run(sourceId);
+  }
+
+  addFunnel(config: FunnelConfig, mode: FunnelMode, at: Date): number {
+    return Number(this.db.prepare("INSERT INTO funnels (config, active, mode, created_at) VALUES (?, 1, ?, ?)").run(JSON.stringify(config), mode, at.getTime()).lastInsertRowid);
+  }
+
+  /** Sets what is given; returns false for an unknown funnel. */
+  updateFunnel(id: number, patch: { config?: FunnelConfig; mode?: FunnelMode; active?: boolean }): boolean {
+    const funnel = this.funnel(id);
+    if (!funnel) return false;
+    const next = { config: patch.config ?? funnel.config, mode: patch.mode ?? funnel.mode, active: patch.active ?? funnel.active };
+    this.db.prepare("UPDATE funnels SET config = ?, mode = ?, active = ? WHERE id = ?").run(JSON.stringify(next.config), next.mode, next.active ? 1 : 0, id);
+    return true;
+  }
+
+  funnel(id: number): Funnel | null {
+    const row = this.db.prepare("SELECT * FROM funnels WHERE id = ?").get(id) as FunnelRow | undefined;
+    return row ? toFunnel(row) : null;
+  }
+
+  funnels(): Funnel[] {
+    return (this.db.prepare("SELECT * FROM funnels ORDER BY id").all() as unknown as FunnelRow[]).map(toFunnel);
+  }
+
+  /** The funnel and everyone it caught. */
+  deleteFunnel(id: number): boolean {
+    this.db.prepare("DELETE FROM funnel_contacts WHERE funnel_id = ?").run(id);
+    return Number(this.db.prepare("DELETE FROM funnels WHERE id = ?").run(id).changes) > 0;
+  }
+
+  /** A new contact, or null when the funnel already caught this comment. */
+  addContact(c: Omit<Contact, "id">): number | null {
+    const result = this.db
+      .prepare("INSERT OR IGNORE INTO funnel_contacts (funnel_id, comment_id, post_id, user_id, username, text, stage, events, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(c.funnelId, c.commentId, c.postId, c.userId, c.username, c.text, c.stage, eventsJson(c.events), c.createdAt.getTime(), c.updatedAt.getTime());
+    return Number(result.changes) ? Number(result.lastInsertRowid) : null;
+  }
+
+  hasContact(funnelId: number, commentId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM funnel_contacts WHERE funnel_id = ? AND comment_id = ?").get(funnelId, commentId) !== undefined;
+  }
+
+  updateContact(id: number, patch: { stage: Stage; events: ContactEvent[]; at: Date }): void {
+    this.db.prepare("UPDATE funnel_contacts SET stage = ?, events = ?, updated_at = ? WHERE id = ?").run(patch.stage, eventsJson(patch.events), patch.at.getTime(), id);
+  }
+
+  contact(id: number): Contact | null {
+    const row = this.db.prepare("SELECT * FROM funnel_contacts WHERE id = ?").get(id) as ContactRow | undefined;
+    return row ? toContact(row) : null;
+  }
+
+  contacts(funnelId: number): Contact[] {
+    return (this.db.prepare("SELECT * FROM funnel_contacts WHERE funnel_id = ? ORDER BY created_at DESC, id DESC").all(funnelId) as unknown as ContactRow[]).map(toContact);
+  }
+
+  /** Who is still waiting for the next step in Direct, by their Direct id. */
+  openContact(userId: string): Contact | null {
+    const row = this.db
+      .prepare("SELECT * FROM funnel_contacts WHERE user_id = ? AND stage != 'delivered' ORDER BY updated_at DESC LIMIT 1")
+      .get(userId) as ContactRow | undefined;
+    return row ? toContact(row) : null;
   }
 }

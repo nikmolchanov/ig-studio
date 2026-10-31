@@ -2,6 +2,7 @@
 // the person follows and then deliver a link. This is the pure part: what to send at each step.
 // Instagram lets a business send a link only after the person has written to it, so the first message
 // asks for a reply and the link comes with the answer to it.
+import { z } from "zod";
 
 export interface FunnelConfig {
   name: string;
@@ -21,6 +22,21 @@ export interface FunnelConfig {
   delivery: string;
   link: string;
 }
+
+const text = z.string().trim();
+
+/** A funnel's settings as they come in from the page or the database; checked once, then trusted. */
+export const funnelConfigSchema = z.object({
+  name: text.min(1).max(80),
+  keywords: z.array(text.min(1).max(60)).min(1).max(20),
+  postIds: z.array(z.string().regex(/^[\w-]+$/)).min(1).max(50).nullable(),
+  publicReplies: z.array(text.min(1).max(300)).max(10),
+  opening: text.min(1).max(1000),
+  followGate: z.boolean(),
+  notFollowing: text.max(1000),
+  delivery: text.min(1).max(1000),
+  link: z.union([z.literal(""), z.url()]),
+}) satisfies z.ZodType<FunnelConfig>;
 
 /** test: catches comments and shows what it would send, sends nothing; live: sends. */
 export type FunnelMode = "test" | "live";

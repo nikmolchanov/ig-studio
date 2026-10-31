@@ -16,6 +16,7 @@ import { InstagramError } from "../instagram/graph.ts";
 import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth.ts";
 import type { Context } from "./context.ts";
 import { registerAnalyticsRoutes } from "./analytics.ts";
+import { registerFunnelRoutes } from "./funnels.ts";
 import { registerReelsAiRoutes } from "./reelsai.ts";
 import { registerTextRoutes } from "./text.ts";
 import { registerVariantRoutes } from "./variants.ts";
@@ -298,6 +299,7 @@ export function createApp(ctx: Context): express.Express {
   registerTrialRoutes(app, ctx);
   registerVariantRoutes(app, ctx, upload);
   registerTextRoutes(app, ctx);
+  registerFunnelRoutes(app, ctx);
   // Before the analytics tabs: /api/analytics/:tab would otherwise take "reels-ai".
   registerReelsAiRoutes(app, ctx);
   registerAnalyticsRoutes(app, ctx);
