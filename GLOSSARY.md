@@ -39,3 +39,5 @@
 | **Follower conversion** | Follows from feed posts over their reach (`follows` is a feed-only metric). |
 | **Audience split** | Demographics of followers, accounts reached and accounts engaged, side by side, as shares. |
 | **Takeaway** | A sentence on where an audience pulls away from the follower base: most engaged age band, reached-but-cold band, new band, gender gap, top city. |
+| **Voice field** | One answer voice.md asks for: a `- **Label:** value` line, a numbered item at the margin, or a section's run of plain bullets. Empty or a hint in parentheses ("(заполните)") counts as not filled. |
+| **Usual run time** | The median duration of a skill's past single-answer runs here (else a rough guess per skill); the studio's progress percent is elapsed time against it, capped below 100% until the answer arrives. |

@@ -9,6 +9,7 @@ import type { StreamEvent } from "../ai/stream.ts";
 import { bestTimes, rankPosts } from "../domain/metrics.ts";
 import { lintCaption, lintOpening, PLAYBOOK, scorePosts, THRESHOLDS } from "../domain/playbook.ts";
 import { analyze, nicheBrief } from "../domain/virality.ts";
+import { voiceFields } from "../domain/voice.ts";
 import { SKILL_IDS, type PublishRequest } from "../domain/types.ts";
 import { InstagramError } from "../instagram/graph.ts";
 import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth.ts";
@@ -321,14 +322,14 @@ export function createApp(ctx: Context): express.Express {
     const path = ctx.config.voicePath;
     const exists = existsSync(path);
     const content = readFileSync(exists ? path : join(ctx.config.pluginDir, "templates/voice.md"), "utf8");
-    res.json({ path, exists, content });
+    res.json({ path, exists, content, fields: voiceFields(content) });
   });
 
   app.put("/api/voice", (req, res) => {
     const { content } = z.object({ content: z.string().max(200_000) }).parse(req.body);
     mkdirSync(dirname(ctx.config.voicePath), { recursive: true });
     writeFileSync(ctx.config.voicePath, content);
-    res.json({ ok: true });
+    res.json({ ok: true, fields: voiceFields(content) });
   });
 
   app.use(onError);

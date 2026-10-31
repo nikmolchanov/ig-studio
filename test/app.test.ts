@@ -267,9 +267,18 @@ describe("skills, AI and voice", () => {
     const first = await request(app).get("/api/voice").expect(200);
     expect(first.body).toMatchObject({ exists: false });
     expect(first.body.content).toContain("voice.md");
-    expect((await request(app).put("/api/voice").send({ content: "# Я" }).expect(200)).body).toEqual({ ok: true });
-    expect(readFileSync(ctx.config.voicePath, "utf8")).toBe("# Я");
-    expect((await request(app).get("/api/voice")).body).toMatchObject({ exists: true, content: "# Я" });
+    expect(first.body.fields.length).toBeGreaterThan(10);
+    expect(first.body.fields.every((f: { filled: boolean }) => !f.filled)).toBe(true);
+    const mine = "# Я\n\n## Who I am\n\n- **Name:** Никита\n- **Handle:**\n";
+    expect((await request(app).put("/api/voice").send({ content: mine }).expect(200)).body).toEqual({
+      ok: true,
+      fields: [
+        { section: "Who I am", label: "Name", line: 5, filled: true },
+        { section: "Who I am", label: "Handle", line: 6, filled: false },
+      ],
+    });
+    expect(readFileSync(ctx.config.voicePath, "utf8")).toBe(mine);
+    expect((await request(app).get("/api/voice")).body).toMatchObject({ exists: true, content: mine, fields: [{ label: "Name" }, { label: "Handle" }] });
   });
 });
 

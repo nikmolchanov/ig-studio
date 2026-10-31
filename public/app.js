@@ -526,54 +526,281 @@ function renderTurns(turns) {
   return turns.map((t) => (t.role === "user" ? h("div", { class: "turn-user" }, t.text) : markdown(t.text)));
 }
 
+/** What each skill does, in plain words, with examples a newcomer can start from. */
+const SKILL_GUIDE = {
+  "ig-reel": {
+    what: "Превращает сырую идею в сценарий рилса вашим голосом.",
+    get: "Варианты первой фразы (хука), текст для озвучки, надписи на экране и раскадровку по секундам с оценкой.",
+    ask: "Опишите идею своими словами: что сняли, где, что хотите сказать зрителю.",
+    examples: ["Рилс про облёт замка на рассвете: хочу, чтобы досмотрели до конца", "Идея: 5 мест в Италии, которых нет в туристических списках", "Мой последний рилс пролистывают в первые 3 секунды — как перемонтировать начало?"],
+  },
+  "ig-caption": {
+    what: "Пишет подпись к готовому рилсу или посту.",
+    get: "Первую строку, которая цепляет до «ещё», основной текст, один призыв к действию, слова для поиска и 3 хештега.",
+    ask: "Что в ролике или посте и чего вы хотите от зрителя: сохранить, написать, перейти по ссылке?",
+    examples: ["Подпись к рилсу: облёт вулкана на закате, хочу больше сохранений", "Подпись к карусели про 7 скрытых пляжей Сардинии", "Короткая подпись к рилсу с концерта"],
+  },
+  "ig-carousel": {
+    minutes: 4,
+    what: "Собирает карусель из идеи-списка, шагов или сравнения.",
+    get: "Обложку, текст каждого слайда и готовые картинки 1080×1350 для загрузки.",
+    ask: "О чём карусель и для кого? Список, пошаговая инструкция, сравнение «до/после» — всё подходит.",
+    examples: ["7 настроек дрона для кинематографичных кадров", "Как я выбираю места для съёмки с дрона — по шагам", "Туристический Гальштат против настоящего"],
+  },
+  "ig-story": {
+    what: "Придумывает сторис на сегодня.",
+    get: "Последовательность кадров, какие стикеры (опрос, вопрос, ссылка) куда ставить и кадр, который приводит людей в директ.",
+    ask: "Что у вас сегодня происходит или что хотите мягко продвинуть?",
+    examples: ["Сторис на день съёмки в горах с опросом", "Сторис, которые ненавязчиво ведут к моему гайду", "Сегодня нечего показать — придумай сторис"],
+  },
+  "ig-repurpose": {
+    minutes: 4,
+    what: "Разбирает длинный материал на неделю рилсов и каруселей.",
+    get: "Список рилсов и каруселей с хуками, вырезанными из вашего материала.",
+    ask: "Вставьте текст, расшифровку видео или ссылку на ролик и скажите, что это.",
+    examples: ["Вот расшифровка моего влога — нарежь на рилсы: …", "Разбери мою статью на неделю постов: …", "Что сделать в Instagram из моего YouTube-ролика: (ссылка)"],
+  },
+  "ig-audit": {
+    minutes: 3,
+    what: "Разбирает уже опубликованное: что сработало, почему и что перестать делать.",
+    get: "Разбор лучших и худших публикаций с причинами и список «делать больше / перестать».",
+    ask: "Что хотите понять о своих публикациях?",
+    examples: ["Разбери мои последние 30 публикаций: что сработало и почему", "Почему мой последний рилс провалился?", "Какие темы мне стоит перестать снимать?"],
+  },
+  "ig-plan": {
+    minutes: 3,
+    what: "Составляет план публикаций на неделю.",
+    get: "Что и в каком формате публиковать по дням, в какое время и с кем взаимодействовать.",
+    ask: "Сколько публикаций хотите, есть ли поездки или события на неделе?",
+    examples: ["План на следующую неделю: 4 рилса и 1 карусель", "Не знаю, что публиковать — составь план из того, что у меня уже работает", "План на неделю поездки в Норвегию"],
+  },
+  "ig-profile": {
+    minutes: 3,
+    what: "Оценивает профиль по 100-балльной шкале и переписывает слабые места.",
+    get: "Оценку по 12 пунктам и новые варианты имени, описания (био), ссылки, закреплённых постов и хайлайтов.",
+    ask: "Что хотите улучшить в профиле? Можно просто попросить оценку.",
+    examples: ["Оцени мой профиль и перепиши описание", "Почему после рилса на меня не подписываются?", "Какие 3 поста закрепить?"],
+  },
+  "ig-viral": {
+    minutes: 7,
+    what: "Ищет рилсы, которые сейчас вирусятся в вашей нише.",
+    get: "Подборку чужих рилсов, которые сильно обогнали обычные просмотры своих авторов, формулы их хуков и идеи для вас.",
+    ask: "Какая ниша или тема интересует? Можно назвать аккаунт для разбора.",
+    examples: ["Что сейчас вирусится в нише съёмки путешествий с дрона?", "Найди вирусные рилсы про Италию за последний месяц", "Почему у этого аккаунта залетают рилсы: @…"],
+  },
+  "ig-reply": {
+    what: "Помогает отвечать на комментарии под вашими постами.",
+    get: "Черновики ответов, по важности: заявки, вопросы, критика.",
+    ask: "Выберите пост ниже — Claude прочитает его комментарии. Или вставьте комментарии сюда.",
+    examples: ["Ответь на комментарии под этим постом", "Как ответить на грубый комментарий, не раздувая ссору: «…»", "Спрашивают про пресеты — как ответить, чтобы продать гайд?"],
+    post: true,
+  },
+  "ig-comment": {
+    what: "Пишет комментарии под чужими постами — как живой человек со своим мнением, а не бот.",
+    get: "Несколько вариантов комментария.",
+    ask: "Вставьте текст чужого поста или опишите, о чём он.",
+    examples: ["Комментарий под рилсом другого дрон-оператора о съёмке фьордов: …", "5 комментариев для ежедневного круга общения в моей нише", "Что написать под постом бренда, с которым хочу сотрудничать?"],
+  },
+  "ig-dm": {
+    what: "Пишет сообщения в директ, на которые отвечают.",
+    get: "Первое сообщение, предложение о сотрудничестве и два вежливых напоминания.",
+    ask: "Кому пишете и чего хотите добиться?",
+    examples: ["Предложи отелю снять для них ролик с дрона", "Человек написал кодовое слово под рилсом — что ему отправить?", "Напомни бренду, который не отвечает неделю"],
+  },
+  "ig-human": {
+    what: "Убирает из текста признаки «написано нейросетью».",
+    get: "Очищенный текст и проверку по 5 признакам машинного текста.",
+    ask: "Вставьте текст, который должен звучать как живой человек.",
+    examples: ["Сделай живым этот текст: …", "Звучит ли эта подпись как ChatGPT? …", "Убери канцелярит: …"],
+  },
+};
+
+const SKILL_GROUPS = [
+  ["Создать контент", ["ig-reel", "ig-caption", "ig-carousel", "ig-story", "ig-repurpose"]],
+  ["Разобрать и спланировать", ["ig-audit", "ig-plan", "ig-profile", "ig-viral"]],
+  ["Общение", ["ig-reply", "ig-comment", "ig-dm"]],
+  ["Доработать текст", ["ig-human"]],
+];
+
+/** What Claude is doing, in plain words, by the tool it called. */
+const TOOL_STEPS = {
+  Skill: "Открываю инструкции скилла",
+  Read: "Читаю материалы",
+  WebSearch: "Ищу в интернете",
+  WebFetch: "Читаю страницу в интернете",
+  Bash: "Считаю и проверяю",
+  Write: "Записываю черновик",
+  Edit: "Правлю черновик",
+  Glob: "Ищу файлы",
+  Grep: "Ищу в файлах",
+  TodoWrite: "Составляю план работы",
+  Task: "Подключаю помощника",
+  Agent: "Подключаю помощника",
+};
+
+const FOLLOW_UPS = ["Сделай короче", "Дай ещё 3 варианта", "Сделай живее, без канцелярита", "Переведи на английский"];
+
+const clock = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0")}`;
+
+/**
+ * How long this skill usually takes: the median of its past single-answer runs here,
+ * else a rough guess by skill. Claude gives no real progress, so the bar is an estimate.
+ */
+function typicalMs(runs, skill) {
+  const own = runs
+    .filter((r) => r.skill === skill && r.turns.length === 2)
+    .map((r) => Date.parse(r.updatedAt) - Date.parse(r.createdAt))
+    .filter((ms) => ms > 5_000 && ms < 3_600_000)
+    .sort((a, b) => a - b);
+  return own.length ? own[Math.floor(own.length / 2)] : (SKILL_GUIDE[skill]?.minutes ?? 2) * 60_000;
+}
+
+/** Linear to 90% at the usual time, then creeping toward 99%: never 100% before the answer is in. */
+function estimate(elapsed, expected) {
+  const r = elapsed / expected;
+  return r <= 1 ? 90 * r : 90 + 9 * (1 - Math.exp(-(r - 1) * 2));
+}
+
+/** A live progress bar with percent, time against the usual and the steps Claude has taken. */
+function progressView(expected) {
+  const started = Date.now();
+  const fill = h("div", { class: "fill" });
+  const bar = h("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0" }, fill);
+  const percent = h("strong", { class: "percent" }, "0%");
+  const current = h("span", {}, "Запускаю скилл");
+  const time = h("div", { class: "muted small" });
+  const steps = h("ol", { class: "steps" });
+  const details = h("details", { class: "step-details" }, h("summary", { class: "muted small" }, "Что Claude уже сделал"), steps);
+  const box = h("div", { class: "progress" }, h("div", { class: "row spread" }, h("span", { class: "row" }, h("span", { class: "spinner" }), current), percent), bar, time, details);
+  let last = null;
+  const show = (p) => {
+    fill.style.width = `${p.toFixed(1)}%`;
+    percent.textContent = `${Math.floor(p)}%`;
+    bar.setAttribute("aria-valuenow", String(Math.floor(p)));
+  };
+  const tick = () => {
+    const elapsed = Date.now() - started;
+    show(estimate(elapsed, expected));
+    time.textContent = elapsed <= expected
+      ? `${clock(elapsed)} из ~${clock(expected)} · оценка по прошлым запускам этого скилла`
+      : `${clock(elapsed)} · дольше обычного (~${clock(expected)}), Claude ещё работает`;
+  };
+  tick();
+  const timer = setInterval(tick, 500);
+  return {
+    box,
+    step(tool) {
+      const label = TOOL_STEPS[tool] ?? "Работаю над задачей";
+      if (label === last) return;
+      last = label;
+      current.textContent = `${label}…`;
+      steps.querySelectorAll("li.now").forEach((li) => li.classList.replace("now", "done"));
+      steps.append(h("li", { class: "now" }, label));
+    },
+    /** Fills the bar when the answer is in; the caller replaces the box right after. */
+    finish() {
+      clearInterval(timer);
+      show(100);
+    },
+    stop: () => clearInterval(timer),
+  };
+}
+
 async function studioPage() {
   const [skills, runs, posts] = await Promise.all([api("/api/skills"), api("/api/ai/runs"), api("/api/posts?limit=20")]);
   const s = state.studio;
-  const request = h("textarea", { rows: 5, placeholder: "Опишите задачу: идея рилса, текст для подписи, вопрос…" });
+  const request = h("textarea", { rows: 5 });
   request.value = s.request;
   const includeAccount = h("input", { type: "checkbox" });
   const usePlaybook = h("input", { type: "checkbox", checked: true });
-  const postSelect = h("select", {}, h("option", { value: "" }, "— без комментариев поста —"), posts.map((r) => h("option", { value: r.post.id }, `${date(r.post.postedAt)} · ${firstLine(r.post.caption, 50)}`)));
+  const postSelect = h("select", {}, h("option", { value: "" }, "— не выбран —"), posts.map((r) => h("option", { value: r.post.id }, `${date(r.post.postedAt)} · ${firstLine(r.post.caption, 50)}`)));
   postSelect.value = s.postId;
-  const description = h("p", { class: "muted small" });
+  const postField = h("div", { class: "stack-sm" }, h("label", {}, "Пост, к которому относится задача"), postSelect, h("div", { class: "muted small" }, "Claude прочитает подпись и комментарии этого поста."));
+  const extras = h("details", { class: "extras" }, h("summary", { class: "muted small" }, "Дополнительно: привязать к посту"));
+  const postSlot = h("div");
+  const skillHead = h("div");
+  const examples = h("div", { class: "examples" });
   const conversation = h("div", { class: "stack" });
   const live = h("div", { class: "output" });
-  const chips = h("div", { class: "chip" });
-  const followUp = h("textarea", { rows: 2, placeholder: "Уточнение или следующий шаг…" });
-  const followBox = h("div", { class: "row", hidden: true }, h("div", { style: "flex:1" }, followUp), h("button", { onclick: sendFollowUp }, "Отправить"));
-  const skillButtons = skills.map((sk) => h("button", { "data-id": sk.id, onclick: () => selectSkill(sk.id) }, SKILL_LABELS[sk.id] ?? sk.id));
+  const followUp = h("textarea", { rows: 2, placeholder: "Например: сделай второй вариант смешнее" });
+  const sendButton = h("button", { onclick: () => sendFollowUp() }, "Отправить");
+  const actions = h("div", { class: "row result-actions", hidden: true });
+  const followBox = h("div", { class: "stack-sm follow", hidden: true },
+    h("label", {}, "Хотите поправить? Напишите, что изменить — Claude продолжит этот же разговор"),
+    h("div", { class: "examples" }, FOLLOW_UPS.map((text) => h("button", { class: "chip-button", onclick: () => { followUp.value = text; followUp.focus(); } }, text))),
+    h("div", { class: "row" }, h("div", { style: "flex:1;min-width:220px" }, followUp), sendButton));
+  const empty = h("div", { class: "empty muted" },
+    h("strong", {}, "Здесь появится ответ"),
+    h("p", { class: "small" }, "Выберите задачу слева, опишите её своими словами или нажмите на пример и запустите. Claude работает на вашем компьютере через ваш Claude Code."));
+  const runButton = h("button", { class: "primary", onclick: () => run() }, "Запустить");
+  const skillButtons = new Map();
 
   function selectSkill(id) {
     s.skill = id;
-    skillButtons.forEach((b) => b.classList.toggle("active", b.dataset.id === id));
-    description.textContent = `/${id} — ${skills.find((x) => x.id === id)?.description ?? ""}`;
+    const guide = SKILL_GUIDE[id] ?? { what: skills.find((x) => x.id === id)?.description ?? "", get: "", ask: "", examples: [] };
+    skillButtons.forEach((b, key) => b.classList.toggle("active", key === id));
+    skillHead.replaceChildren(
+      h("h2", { class: "skill-title" }, SKILL_LABELS[id] ?? id),
+      h("p", {}, guide.what),
+      guide.get ? h("p", { class: "muted" }, h("strong", {}, "Что получите: "), guide.get) : null,
+    );
+    request.placeholder = guide.ask || "Опишите задачу своими словами";
+    examples.replaceChildren(
+      ...(guide.examples.length ? [h("span", { class: "muted small" }, "Например:")] : []),
+      ...guide.examples.map((text) => h("button", { class: "chip-button", onclick: () => { request.value = text; request.focus(); } }, text)),
+    );
     includeAccount.checked = ACCOUNT_SKILLS.has(id);
+    // The post field matters for replies; elsewhere it waits under "Дополнительно".
+    if (guide.post) {
+      postSlot.replaceChildren(postField);
+    } else {
+      extras.append(postField);
+      postSlot.replaceChildren(extras);
+    }
   }
+
+  let answer = "";
 
   function showRun(run) {
     s.runId = run.id;
+    empty.remove();
     conversation.replaceChildren(...renderTurns(run.turns));
+    answer = [...run.turns].reverse().find((t) => t.role !== "user")?.text ?? "";
+    actions.hidden = !answer;
     followBox.hidden = !run.sessionId;
   }
 
   async function consume(path, body) {
     let text = "";
-    live.replaceChildren(h("span", { class: "muted" }, "Claude думает… (скилл может работать пару минут)"));
-    chips.textContent = "";
-    await stream(path, body, (name, data) => {
-      if (name === "delta") live.replaceChildren(markdown((text += data.text)));
-      if (name === "tool") chips.textContent += ` · ${data.name}`;
-      if (name === "error") live.replaceChildren(errorBox(new Error(data.message)));
-      if (name === "done") {
-        live.replaceChildren();
-        showRun(data);
-      }
-    });
+    const progress = progressView(typicalMs(runs, s.skill));
+    live.replaceChildren(progress.box);
+    actions.hidden = true;
+    try {
+      await stream(path, body, (name, data) => {
+        if (name === "delta") live.replaceChildren(progress.box, markdown((text += data.text)));
+        if (name === "tool") progress.step(data.name);
+        if (name === "error") live.replaceChildren(errorBox(new Error(data.message)));
+        if (name === "done") {
+          progress.finish();
+          live.replaceChildren();
+          showRun(data);
+        }
+      });
+    } finally {
+      progress.stop();
+    }
   }
 
-  async function run(e) {
-    if (!request.value.trim()) return;
-    const done = busy(e.target, "Работаю…");
+  async function run() {
+    if (!request.value.trim()) {
+      request.focus();
+      request.classList.add("attention");
+      setTimeout(() => request.classList.remove("attention"), 1200);
+      return;
+    }
+    const done = busy(runButton, "Работаю…");
+    empty.remove();
+    answer = "";
     conversation.replaceChildren(h("div", { class: "turn-user" }, request.value));
     try {
       await consume("/api/ai/runs", { skill: s.skill, request: request.value, includeAccount: includeAccount.checked, usePlaybook: usePlaybook.checked, ...(postSelect.value ? { postId: postSelect.value } : {}) });
@@ -584,9 +811,9 @@ async function studioPage() {
     }
   }
 
-  async function sendFollowUp(e) {
+  async function sendFollowUp() {
     if (!followUp.value.trim() || !s.runId) return;
-    const done = busy(e.target, "…");
+    const done = busy(sendButton, "…");
     conversation.append(h("div", { class: "turn-user" }, followUp.value));
     try {
       await consume(`/api/ai/runs/${s.runId}/messages`, { message: followUp.value });
@@ -598,42 +825,221 @@ async function studioPage() {
     }
   }
 
+  const copyButton = h("button", {
+    onclick: async () => {
+      await navigator.clipboard.writeText(answer).catch(() => {});
+      copyButton.textContent = "✓ Скопировано";
+      setTimeout(() => { copyButton.textContent = "Скопировать ответ"; }, 1500);
+    },
+  }, "Скопировать ответ");
+  const startOver = h("button", { onclick: () => { s.runId = null; request.value = ""; conversation.replaceChildren(empty); actions.hidden = true; followBox.hidden = true; request.focus(); } }, "Новая задача");
+  actions.append(copyButton, startOver);
+
+  request.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run(); });
+  followUp.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendFollowUp(); });
+
+  const groups = SKILL_GROUPS.map(([title, ids]) =>
+    h("div", { class: "skill-group" }, h("div", { class: "group-title muted small" }, title),
+      ids.filter((id) => skills.some((x) => x.id === id)).map((id) => {
+        const button = h("button", { onclick: () => selectSkill(id) }, h("div", {}, SKILL_LABELS[id] ?? id), h("div", { class: "skill-what" }, SKILL_GUIDE[id]?.what ?? ""));
+        skillButtons.set(id, button);
+        return button;
+      })));
   selectSkill(s.skill);
+  conversation.replaceChildren(empty);
+
   const history = runs.map((r) => h("button", { onclick: () => { selectSkill(r.skill); showRun(r); } }, h("div", {}, r.title || r.skill), h("div", { class: "muted small" }, `${SKILL_LABELS[r.skill] ?? r.skill} · ${date(r.updatedAt)}`)));
+
+  const option = (input, title, hint) => h("label", { class: "option" }, input, h("span", {}, h("span", { class: "option-title" }, title), h("span", { class: "muted small" }, hint)));
 
   return h(
     "div",
     {},
     h("h1", {}, "AI-студия"),
+    h("p", { class: "muted lead" }, "Помощник для Instagram: выберите задачу, опишите её своими словами — Claude напишет черновик. Ничего не публикуется само: вы копируете и публикуете, когда готово."),
     h("div", { class: "studio" },
-      h("div", { class: "skills" }, skillButtons, h("h2", {}, "История"), history.length ? history : h("p", { class: "muted small" }, "Пока пусто")),
+      h("div", { class: "skills" }, groups, h("h2", {}, "История"), history.length ? history : h("p", { class: "muted small" }, "Здесь будут ваши прошлые запросы.")),
       h("div", { class: "stack" },
-        h("div", { class: "panel stack" }, description, request,
-          h("div", { class: "row" }, h("label", { class: "inline" }, includeAccount, "Добавить статистику аккаунта"), h("label", { class: "inline" }, usePlaybook, "Применять плейбук"), h("div", { style: "flex:1;min-width:220px" }, postSelect)),
-          h("div", { class: "row" }, h("button", { class: "primary", onclick: run }, "Запустить скилл"), h("span", { class: "muted small" }, "Скиллы только пишут черновики. Публикуете вы."))),
-        h("div", { class: "panel stack" }, conversation, live, chips, followBox))),
+        h("div", { class: "panel stack" },
+          skillHead,
+          h("div", { class: "stack-sm" }, h("label", {}, "Ваша задача"), request, examples),
+          h("div", { class: "options" },
+            option(includeAccount, "Учесть мою статистику", "Claude увидит профиль и лучшие посты с цифрами, чтобы советовать именно для вашего аккаунта."),
+            option(usePlaybook, "Правила вирусных рилсов", "Проверенные правила вирусных рилсов: сильный хук в первые 3 секунды, без приветствий, один призыв к действию.")),
+          postSlot,
+          h("div", { class: "row" }, runButton, h("span", { class: "muted small" }, "⌘ + Enter — запустить с клавиатуры"))),
+        h("div", { class: "panel stack" }, conversation, live, actions, followBox))),
   );
+}
+
+/** Russian names and hints for the sections of voice.md: the template is in English. */
+const VOICE_SECTIONS = {
+  "Who I am": ["Кто вы", "Имя, ник, чем занимаетесь одной фразой, для кого пишете и что продаёте."],
+  "Current bio": ["Описание профиля", "Текущее био, чтобы скиллы ему не противоречили."],
+  "What I sound like": ["Как вы звучите", "Две-три свои подписи, манера, любимые слова и слова, которых вы никогда не скажете."],
+  "How my reels are made": ["Как вы делаете рилсы", "Формат, музыка, правила монтажа."],
+  "My positions": ["Ваши убеждения", "3–5 мнений, с которыми согласны не все: из них получаются сильные хуки."],
+  "Off limits": ["Табу", "Темы, слова и обещания, которых не должно быть никогда."],
+  "Proof I can use": ["Факты и цифры", "Реальные результаты и истории. Скиллы никогда их не выдумывают: без них в черновиках будет {{your number}}."],
+  "The ask": ["Призыв к действию", "Кодовое слово, что оно присылает и куда ведёт ссылка."],
+};
+
+/** Russian names of the template's fields; a field the app does not know keeps its own name. */
+const VOICE_FIELDS = {
+  Name: "Имя",
+  Handle: "Ник",
+  "Profile name": "Имя профиля",
+  "What I do, in one sentence": "Чем вы занимаетесь, одной фразой",
+  "Who I am talking to": "Для кого вы пишете",
+  "What I sell": "Что вы продаёте",
+  "Three of my own reels or captions that sound most like me": "Три своих подписи или рилса",
+  "Three of my own captions that sound most like me": "Три своих подписи",
+  "Caption language": "Язык подписей",
+  "Caption shape": "Как устроена подпись",
+  "On camera I am": "Какой вы в кадре",
+  "Words I actually use": "Слова, которые вы говорите",
+  "Words I would never say out loud": "Слова, которых вы никогда не скажете",
+  "Do I swear": "Ругаетесь ли вы",
+  "Emoji in captions": "Эмодзи в подписях",
+  "Face on camera": "Лицо в кадре",
+  "Voiceover or to-camera": "Озвучка или речь в камеру",
+  Pace: "Темп речи",
+  "Topics I do not post about": "Темы, о которых вы не пишете",
+  "Clients, numbers or names I cannot say publicly": "Что нельзя называть публично",
+  "Claims I am not allowed to make": "Что нельзя обещать",
+  "My keyword CTA, if I use one": "Кодовое слово для призыва",
+  "What the keyword sends them": "Что получает человек за кодовое слово",
+  "Where my link goes": "Куда ведёт ссылка",
+};
+
+function fieldName(f) {
+  const section = VOICE_SECTIONS[f.section]?.[0] ?? f.section;
+  if (f.label === f.section) return section;
+  const n = f.label.startsWith(`${f.section} `) ? f.label.slice(f.section.length + 1) : null;
+  return n ? `${section}: пункт ${n}` : (VOICE_FIELDS[f.label] ?? f.label);
+}
+
+/** Puts the cursor on line `line` (1-based) of the editor and scrolls it into view. */
+function goToLine(editor, line) {
+  const lines = editor.value.split("\n");
+  const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+  editor.focus();
+  editor.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+  const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+  editor.scrollTop = Math.max(0, (line - 4) * lineHeight);
+}
+
+/** The field's line in the current text: found again by its label, since lines move as the user types. */
+function currentLine(editor, f) {
+  const lines = editor.value.split("\n");
+  const at = lines.findIndex((l) => l.includes(`**${f.label}:**`));
+  return at >= 0 ? at + 1 : f.line;
 }
 
 async function voicePage() {
   const voice = await api("/api/voice");
-  const editor = h("textarea", { rows: 28 });
-  editor.value = voice.content;
-  const status = h("span", { class: "muted small" }, voice.exists ? `Файл: ${voice.path}` : `Это шаблон. После сохранения появится ${voice.path}`);
-  const save = async (e) => {
-    const done = busy(e.target, "Сохраняю…");
+  const editor = h("textarea", { rows: 26, class: "voice-editor", spellcheck: "false" });
+  let saved = voice.content;
+  let fields = voice.fields;
+  editor.value = state.voiceDraft ?? voice.content;
+  const restored = state.voiceDraft != null && state.voiceDraft !== saved;
+  const status = h("span", { class: "small" });
+  const summary = h("div", { class: "stack-sm" });
+  const outline = h("div", { class: "voice-outline" });
+  const preview = h("div", { class: "output voice-preview", hidden: true });
+  const saveButton = h("button", { class: "primary", onclick: () => save() }, "Сохранить");
+
+  function refreshStatus() {
+    const dirty = editor.value !== saved;
+    state.voiceDraft = dirty ? editor.value : null;
+    status.className = `small ${dirty ? "warn-text" : "muted"}`;
+    status.textContent = dirty ? "● Есть несохранённые изменения" : voice.exists ? `Сохранено в ${voice.path}` : `Это пример. После сохранения появится ${voice.path}`;
+  }
+
+  function renderSummary() {
+    const done = fields.filter((f) => f.filled).length;
+    const gaps = fields.filter((f) => !f.filled);
+    const share = fields.length ? done / fields.length : 0;
+    const ask = `Помоги дописать мой профиль голоса (~/.claude/instagram/voice.md). Пустые пункты:\n${gaps.map((f) => `- ${f.section} → ${f.label}`).join("\n")}\n\nПо моим постам и профилю предложи, что туда написать, а где по постам не понять — задай мне вопрос. Ответ дай готовыми строками для вставки в файл, на языке файла.`;
+    summary.replaceChildren(
+      h("div", { class: "row spread" }, h("strong", {}, `Заполнено ${done} из ${fields.length}`), h("span", { class: "muted small" }, `${Math.round(share * 100)}%`)),
+      h("div", { class: "split-bar" }, h("div", { class: "fill", style: `width:${(share * 100).toFixed(1)}%` })),
+      gaps.length
+        ? h("div", { class: "stack-sm" },
+            h("div", { class: "muted small" }, "Ещё не заполнено — нажмите, чтобы перейти к строке:"),
+            h("div", { class: "examples" }, gaps.map((f) => h("button", { class: "chip-button", onclick: () => { showEditor(); goToLine(editor, currentLine(editor, f)); } }, fieldName(f)))),
+            h("button", { onclick: () => openStudio("ig-profile", ask) }, "Дописать пропуски с AI"))
+        : h("p", { class: "ok small" }, "Всё заполнено: скиллам хватает данных, чтобы писать как вы."),
+    );
+    const sections = [...new Set(fields.map((f) => f.section))];
+    outline.replaceChildren(...sections.map((name) => {
+      const own = fields.filter((f) => f.section === name);
+      const full = own.every((f) => f.filled);
+      const [title, hint] = VOICE_SECTIONS[name] ?? [name, ""];
+      const line = () => editor.value.split("\n").findIndex((l) => l.trim() === `## ${name}`) + 1 || own[0].line;
+      return h("button", { class: "outline-item", title: hint, onclick: () => { showEditor(); goToLine(editor, line()); } },
+        h("span", { class: full ? "ok" : "muted" }, full ? "✓" : "○"),
+        h("span", {}, h("span", { class: "outline-title" }, title), hint ? h("span", { class: "muted small" }, hint) : null),
+        h("span", { class: "muted small" }, `${own.filter((f) => f.filled).length}/${own.length}`));
+    }));
+  }
+
+  const modes = h("div", { class: "seg" });
+  function setMode(mode) {
+    editor.hidden = mode !== "edit";
+    preview.hidden = mode !== "view";
+    if (mode === "view") preview.replaceChildren(markdown(editor.value));
+    modes.replaceChildren(...[["edit", "Редактировать"], ["view", "Как текст"]].map(([m, label]) => h("button", { class: m === mode ? "active" : "", onclick: () => setMode(m) }, label)));
+  }
+  const showEditor = () => setMode("edit");
+
+  async function save() {
+    const done = busy(saveButton, "Сохраняю…");
     try {
-      await api("/api/voice", { method: "PUT", body: { content: editor.value } });
-      status.textContent = `Сохранено: ${voice.path}`;
+      const result = await api("/api/voice", { method: "PUT", body: { content: editor.value } });
+      saved = editor.value;
+      voice.exists = true;
+      fields = result.fields;
+      renderSummary();
+      refreshStatus();
+      status.className = "small ok";
+      status.textContent = `✓ Сохранено в ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
     } catch (err) {
+      status.className = "small error";
       status.textContent = err.message;
     } finally {
       done();
     }
-  };
-  return h("div", {}, h("h1", {}, "Мой голос"),
-    h("p", { class: "muted" }, "Этот файл читает каждый скилл instagram-agent, чтобы тексты звучали как вы. Заполните его один раз — или попросите в AI-студии: «напиши мой voice.md по этим трём подписям»."),
-    h("div", { class: "panel stack" }, editor, h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Сохранить"), status)));
+  }
+
+  editor.addEventListener("input", refreshStatus);
+  editor.addEventListener("keydown", (e) => {
+    if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      save();
+    }
+  });
+  setMode("edit");
+  renderSummary();
+  refreshStatus();
+
+  return h("div", {},
+    h("h1", {}, "Мой голос"),
+    h("p", { class: "muted lead" }, "Описание вашего стиля: кто вы, для кого пишете и как говорите. Его читает каждый скилл AI-студии, чтобы тексты звучали как вы, а не как нейросеть."),
+    restored ? h("div", { class: "banner" }, "Восстановлен несохранённый черновик. Сохраните его или ", h("a", { href: "#/voice", onclick: (e) => { e.preventDefault(); editor.value = saved; refreshStatus(); e.target.closest(".banner").remove(); } }, "верните сохранённую версию"), ".") : null,
+    h("div", { class: "grid two" },
+      card("Насколько заполнено", "чем полнее профиль, тем меньше переписывать за скиллами", summary),
+      card("Как это работает", null, h("ul", { class: "takeaways" },
+        h("li", {}, "Перед каждой задачей скилл читает этот файл и пишет вашими словами, в вашей манере."),
+        h("li", {}, "Пишите как удобно, по-русски или по-английски. Главное — конкретика: примеры подписей, слова, цифры."),
+        h("li", {}, "Пункт в скобках, например «(заполните)», считается пустым."),
+        h("li", {}, `Файл лежит в ${voice.path}, его же видит Claude Code в терминале.`)))),
+    card("Разделы", "нажмите, чтобы перейти к разделу в редакторе", outline),
+    h("div", { class: "panel stack" },
+      h("div", { class: "row spread" }, modes, h("span", { class: "muted small" }, "⌘ + S — сохранить")),
+      editor, preview,
+      h("div", { class: "row" }, saveButton, status)),
+  );
 }
 
 /** Gets a token through a normal Instagram tab, for when Meta's token popup will not sign in. */
