@@ -114,10 +114,16 @@ class FunnelEngine {
     this.ctx.store.setSetting(DM_SINCE_KEY, this.ctx.now().toISOString());
   }
 
+  /** Whether the person follows: as given (a simulated reply), asked of Instagram for a live gate, else unknown. */
+  private async followsFor(source: InstagramSource, f: Funnel, contact: Contact, given: boolean | null): Promise<boolean | null> {
+    if (given !== null) return given;
+    if (!f.config.followGate || f.mode !== "live") return null;
+    return source.followsMe(contact.userId!).catch(() => null);
+  }
+
   /** The person answered: check the follow when the funnel asks for it, then send what is due. */
   async reply(source: InstagramSource, f: Funnel, contact: Contact, text: string, follows: boolean | null): Promise<void> {
-    const known = follows ?? (f.config.followGate && f.mode === "live" ? await source.followsMe(contact.userId!).catch(() => null) : null);
-    const step = onReply(f.config, contact, known);
+    const step = onReply(f.config, contact, await this.followsFor(source, f, contact, follows));
     if (!step) return;
     const events: ContactEvent[] = [...contact.events, { at: this.ctx.now(), kind: "reply", text }];
     const sent = await this.send(source, f, step.send, events, step.stage === "delivered" ? "delivered" : "not_following");

@@ -503,9 +503,13 @@ export class Store {
     this.db.prepare("UPDATE funnel_contacts SET stage = ?, events = ?, updated_at = ? WHERE id = ?").run(patch.stage, eventsJson(patch.events), patch.at.getTime(), id);
   }
 
-  contact(id: number): Contact | null {
-    const row = this.db.prepare("SELECT * FROM funnel_contacts WHERE id = ?").get(id) as ContactRow | undefined;
+  private oneContact(where: string, ...params: (string | number)[]): Contact | null {
+    const row = this.db.prepare(`SELECT * FROM funnel_contacts WHERE ${where} LIMIT 1`).get(...params) as ContactRow | undefined;
     return row ? toContact(row) : null;
+  }
+
+  contact(id: number): Contact | null {
+    return this.oneContact("id = ?", id);
   }
 
   contacts(funnelId: number): Contact[] {
@@ -514,9 +518,6 @@ export class Store {
 
   /** Who is still waiting for the next step in Direct, by their Direct id. */
   openContact(userId: string): Contact | null {
-    const row = this.db
-      .prepare("SELECT * FROM funnel_contacts WHERE user_id = ? AND stage != 'delivered' ORDER BY updated_at DESC LIMIT 1")
-      .get(userId) as ContactRow | undefined;
-    return row ? toContact(row) : null;
+    return this.oneContact("user_id = ? AND stage != 'delivered' ORDER BY updated_at DESC", userId);
   }
 }

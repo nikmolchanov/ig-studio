@@ -110,6 +110,41 @@ describe("funnels in live mode", () => {
     expect((await contactsOf(app, id))[0]).toMatchObject({ stage: "delivered" });
   });
 
+  it("keeps the step when the link is refused, and delivers when Instagram cannot tell the follow", async () => {
+    const { app, engine } = setup();
+    const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200)).body;
+    await request(app).post("/api/funnels/check").expect(200);
+    const incoming = vi.spyOn(DemoSource.prototype, "incomingMessages");
+    const answer = (at: Date) => incoming.mockResolvedValueOnce([{ userId: "demo-user-demo-2-c3", text: "да", at }]);
+
+    vi.spyOn(DemoSource.prototype, "followsMe").mockRejectedValueOnce(new Error("no profile access"));
+    const message = vi.spyOn(DemoSource.prototype, "sendMessage").mockRejectedValueOnce(new Error("(#551) This person isn't available"));
+    clock = new Date(clock.getTime() + 61_000);
+    answer(new Date(clock.getTime() - 1000));
+    await engine.tick();
+    let [c] = await contactsOf(app, id);
+    expect(c!.stage).toBe("dm_sent");
+    expect(c!.events.slice(-2).map((e) => [e.kind, e.text])).toEqual([["reply", "да"], ["error", "(#551) This person isn't available"]]);
+
+    clock = new Date(clock.getTime() + 61_000);
+    answer(new Date(clock.getTime() - 1000));
+    await engine.tick();
+    [c] = await contactsOf(app, id);
+    expect(c!.stage).toBe("delivered");
+    expect(message).toHaveBeenLastCalledWith("demo-user-demo-2-c3", "Держи: https://example.com/guide");
+  });
+
+  it("does not ask about the follow when the funnel does not check it", async () => {
+    const { app, engine } = setup();
+    const follows = vi.spyOn(DemoSource.prototype, "followsMe");
+    await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"], followGate: false }, mode: "live" }).expect(200);
+    await request(app).post("/api/funnels/check").expect(200);
+    clock = new Date(clock.getTime() + 61_000);
+    vi.spyOn(DemoSource.prototype, "incomingMessages").mockResolvedValueOnce([{ userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 1000) }]);
+    await engine.tick();
+    expect(follows).not.toHaveBeenCalled();
+  });
+
   it("records a refused message instead of failing the round", async () => {
     const { app } = setup();
     vi.spyOn(DemoSource.prototype, "sendPrivateReply").mockRejectedValue(new Error("(#10) Application does not have permission"));
