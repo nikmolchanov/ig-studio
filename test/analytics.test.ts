@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGE_BANDS,
   followerSeries,
+  only,
   formatStats,
   netSeries,
   postRow,
@@ -38,9 +39,12 @@ const post = (id: string, daysAgo: number, over: Partial<Post> = {}): Post => ({
 });
 
 describe("postsInRange", () => {
-  it("keeps grid posts of the last N days and leaves trial reels to their own tab", () => {
-    const posts = [post("new", 1), post("edge", 7), post("old", 7.01), post("trial", 2, { sharedToFeed: false }), post("shared", 3, { sharedToFeed: true })];
-    expect(postsInRange(posts, NOW, 7).map((p) => p.id)).toEqual(["new", "edge", "shared"]);
+  const posts = [post("new", 1), post("edge", 7), post("old", 7.01), post("trial", 2, { sharedToFeed: false }), post("shared", 3, { sharedToFeed: true })];
+  it("keeps the posts of the last N days, trial reels included", () => {
+    expect(postsInRange(posts, NOW, 7, true).map((p) => p.id)).toEqual(["new", "edge", "trial", "shared"]);
+  });
+  it("leaves trial reels out when asked", () => {
+    expect(postsInRange(posts, NOW, 7, false).map((p) => p.id)).toEqual(["new", "edge", "shared"]);
   });
 });
 
@@ -82,6 +86,9 @@ describe("postRow", () => {
       visitRate: 0.025,
     });
     expect(row.postedAt).toEqual(post("a", 1).postedAt);
+    expect(row.trial).toBe(false);
+    expect(postRow(post("t", 1, { sharedToFeed: false }), {}).trial).toBe(true);
+    expect(postRow(post("f", 1, { surface: "FEED", kind: "IMAGE" }), {}).trial).toBe(false);
   });
 
   it("leaves a rate empty when its parts are missing or reach is zero", () => {
@@ -234,6 +241,10 @@ describe("audience", () => {
       { key: "x", followers: 0.75, reached: 0.5, engaged: null },
       { key: "z", followers: 0, reached: 0, engaged: null },
     ]);
+  });
+
+  it("keeps only the given keys of every audience", () => {
+    expect(only(split({ F: 141, M: 359, U: 2302 }, null, { F: 1, U: 9 }), ["F", "M"])).toEqual(split({ F: 141, M: 359 }, null, { F: 1 }));
   });
 
   it("counts a key an audience lacks as zero", () => {

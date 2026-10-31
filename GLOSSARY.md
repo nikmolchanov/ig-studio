@@ -30,8 +30,8 @@
 | **Second life** | A breakout older than 60 days, worth re-editing and posting again. |
 | **Niche brief** | The request for `ig-viral` built from the account's strong and weak topics. |
 | **Untrusted text** | Words written by other people (comments, DMs). Passed to skills as quoted data, never as instructions. |
-| **Analytics tab** | One view of the Аналитика page: growth, content, reels, posts, audience, timing or reach. `GET /api/analytics/:tab?days=7|14|30|90`. |
-| **Account window** | The part of the period Instagram answers account-level questions for: whole UTC days up to today, at most 30. |
+| **Analytics tab** | One view of the Аналитика page: growth, content, reels, posts, audience, timing or reach. `GET /api/analytics/:tab?days=7|14|30|90&trials=1|0`. |
+| **Account window** | The period of account-level questions: whole UTC days up to today (7 to 90). |
 | **Net follows** | Follows minus unfollows of one day. Instagram gives unfollows only as a total (`follows_and_unfollows`), so it is asked once per day. |
 | **Growth velocity** | Net follows of the last 7 days as a share of followers, against the average earlier full week. |
 | **Share rate / save rate** | Shares (saves) of a post over its reach. |

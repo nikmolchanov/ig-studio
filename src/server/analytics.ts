@@ -1,4 +1,5 @@
 // Profile analytics, one tab per request.
+// Instagram keeps account numbers (reach, follows, taps) for at least the 90 days the page offers.
 import type express from "express";
 import { z } from "zod";
 import {
@@ -6,6 +7,7 @@ import {
   followerSeries,
   formatStats,
   netSeries,
+  only,
   postRows,
   postsInRange,
   reachByType,
@@ -27,17 +29,20 @@ import type { Context } from "./context.ts";
 import { asBadRequest, BadRequest } from "./http.ts";
 
 const DAY_MS = 86_400_000;
-/** Instagram answers account-level questions for the last 30 days at most. */
-const ACCOUNT_DAYS = 30;
 const POSTS = 100;
 const TOP = 5;
 const REEL_TOP = 6;
 const PLACES = 6;
-/** Account numbers change slowly, and the growth tab alone asks once per day of the period. */
+/** Account numbers change slowly, and the growth tab alone asks once per day of the period (up to 90 times). */
 const CACHE_MS = 30 * 60_000;
 const AUDIENCES: Audience[] = ["followers", "reached", "engaged"];
+/** Most accounts leave gender unset ("U"); shares are taken among those who set it. */
+const GENDERS = ["F", "M"];
 
-const daysSchema = z.enum(["7", "14", "30", "90"]).default("30").transform(Number);
+const querySchema = z.object({
+  days: z.enum(["7", "14", "30", "90"]).default("30").transform(Number),
+  trials: z.enum(["1", "0"]).default("1").transform((v) => v === "1"),
+});
 
 /** Account totals and demographics, remembered per source, so a new token starts with nothing. Failures are not remembered. */
 class AccountCache {
@@ -67,19 +72,24 @@ interface Account {
   demographics(audience: Audience, key: DemographicKey): Promise<Breakdown>;
 }
 
-type Tab = (ctx: Context, days: number, account: Account) => Promise<object>;
+interface Query {
+  days: number;
+  /** Whether trial reels count in the post tabs. */
+  trials: boolean;
+}
 
-/** The account-level period: whole UTC days up to today, no longer than Instagram keeps. */
-function accountWindow(now: Date, days: number): { span: number; since: Date; until: Date } {
+type Tab = (ctx: Context, query: Query, account: Account) => Promise<object>;
+
+/** The account-level period: whole UTC days up to today. */
+function accountWindow(now: Date, days: number): { since: Date; until: Date } {
   const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const span = Math.min(days, ACCOUNT_DAYS);
-  return { span, since: new Date(until.getTime() - span * DAY_MS), until };
+  return { since: new Date(until.getTime() - days * DAY_MS), until };
 }
 
 /** Follows and unfollows of each day: Instagram gives unfollows only as a total, so one question per day. */
-function followDays(account: Account, since: Date, span: number): Promise<FollowDay[]> {
+function followDays(account: Account, since: Date, days: number): Promise<FollowDay[]> {
   return Promise.all(
-    Array.from({ length: span }, async (_, i) => {
+    Array.from({ length: days }, async (_, i) => {
       const from = new Date(since.getTime() + i * DAY_MS);
       const b = await account.total("follows_and_unfollows", "follow_type", from, new Date(from.getTime() + DAY_MS));
       return { date: from.toISOString().slice(0, 10), follows: b.FOLLOWER ?? 0, unfollows: b.NON_FOLLOWER ?? 0 };
@@ -88,41 +98,40 @@ function followDays(account: Account, since: Date, span: number): Promise<Follow
 }
 
 /** New follows alone, for accounts Instagram gives no unfollows for. */
-async function newFollowsOnly(ctx: Context, account: Account, span: number): Promise<FollowDay[]> {
-  const daily = await account.source.accountDaily("follower_count", span, ctx.now()).catch(() => []);
+async function newFollowsOnly(ctx: Context, account: Account, days: number): Promise<FollowDay[]> {
+  const daily = await account.source.accountDaily("follower_count", days, ctx.now()).catch(() => []);
   return daily.map((d) => ({ date: d.date, follows: d.value, unfollows: null }));
 }
 
-const growth: Tab = async (ctx, days, account) => {
-  const { span, since, until } = accountWindow(ctx.now(), days);
+const growth: Tab = async (ctx, { days }, account) => {
+  const { since, until } = accountWindow(ctx.now(), days);
   const [profile, follows, taps] = await Promise.all([
     account.source.profile(),
-    followDays(account, since, span).catch(() => null),
+    followDays(account, since, days).catch(() => null),
     account.total("profile_links_taps", "contact_button_type", since, until).catch(() => null),
   ]);
   const net = follows && netSeries(follows);
   return {
-    windowDays: span,
     followers: profile.followers,
-    days: follows ?? (await newFollowsOnly(ctx, account, span)),
-    series: net ? followerSeries(profile.followers, net) : ctx.store.followerHistory().slice(-span),
+    days: follows ?? (await newFollowsOnly(ctx, account, days)),
+    series: net ? followerSeries(profile.followers, net) : ctx.store.followerHistory().slice(-days),
     velocity: net && velocity(net, profile.followers),
     taps,
   };
 };
 
-const reach: Tab = async (ctx, days, account) => {
-  const { span, since, until } = accountWindow(ctx.now(), days);
+const reach: Tab = async (ctx, { days }, account) => {
+  const { since, until } = accountWindow(ctx.now(), days);
   const [split, byType, daily] = await Promise.all([
     account.total("reach", "follow_type", since, until).then(reachSplit, () => null),
     account.total("reach", "media_product_type", since, until).then(reachByType, () => null),
-    account.source.accountDaily("reach", span, ctx.now()).catch(() => []),
+    account.source.accountDaily("reach", days, ctx.now()).catch(() => []),
   ]);
-  return { windowDays: span, split, byType, daily };
+  return { split, byType, daily };
 };
 
 /** This month's demographics; the period does not apply, Instagram offers only this week or this month. */
-const audience: Tab = async (_ctx, _days, account) => {
+const audience: Tab = async (_ctx, _query, account) => {
   const split = async (key: DemographicKey): Promise<AudienceSplit> => {
     const values = await Promise.all(AUDIENCES.map((a) => account.demographics(a, key).catch(() => null)));
     return { followers: values[0]!, reached: values[1]!, engaged: values[2]! };
@@ -130,31 +139,31 @@ const audience: Tab = async (_ctx, _days, account) => {
   const [age, gender, country, city] = await Promise.all((["age", "gender", "country", "city"] as const).map(split));
   return {
     age: shareRows(age!, AGE_BANDS),
-    gender: shareRows(gender!, ["F", "M"]),
+    gender: shareRows(only(gender!, GENDERS), GENDERS),
     country: shareRows(country!, topKeys(country!, PLACES)),
     city: shareRows(city!, topKeys(city!, PLACES)),
-    takeaways: takeaways(age!, gender!, city!),
+    takeaways: takeaways(age!, only(gender!, GENDERS), city!),
   };
 };
 
-async function rowsOf(ctx: Context, days: number, account: Account) {
-  const posts = postsInRange(await account.source.posts(POSTS), ctx.now(), days);
+async function rowsOf(ctx: Context, { days, trials }: Query, account: Account) {
+  const posts = postsInRange(await account.source.posts(POSTS), ctx.now(), days, trials);
   const insights = await ctx.insights(posts);
   return { posts, insights, rows: postRows(posts, insights) };
 }
 
-const content: Tab = async (ctx, days, account) => {
-  const { rows } = await rowsOf(ctx, days, account);
+const content: Tab = async (ctx, query, account) => {
+  const { rows } = await rowsOf(ctx, query, account);
   return { rows, topEr: topBy(rows, "er", TOP), topShares: topBy(rows, "shareRate", TOP), topSaves: topBy(rows, "saveRate", TOP), weakest: topBy(rows, "er", TOP, true) };
 };
 
-const reels: Tab = async (ctx, days, account) => {
-  const rows = (await rowsOf(ctx, days, account)).rows.filter((r) => r.surface === "REELS");
+const reels: Tab = async (ctx, query, account) => {
+  const rows = (await rowsOf(ctx, query, account)).rows.filter((r) => r.surface === "REELS");
   return { rows, summary: reelSummary(rows), rewatch: topBy(rows, "rewatch", REEL_TOP), hooks: topBy(rows, "skipRate", REEL_TOP, true) };
 };
 
-const posts: Tab = async (ctx, days, account) => {
-  const rows = (await rowsOf(ctx, days, account)).rows.filter((r) => r.surface === "FEED");
+const posts: Tab = async (ctx, query, account) => {
+  const rows = (await rowsOf(ctx, query, account)).rows.filter((r) => r.surface === "FEED");
   return {
     rows,
     summary: staticSummary(rows),
@@ -164,8 +173,8 @@ const posts: Tab = async (ctx, days, account) => {
   };
 };
 
-const timing: Tab = async (ctx, days, account) => {
-  const { posts, insights } = await rowsOf(ctx, days, account);
+const timing: Tab = async (ctx, query, account) => {
+  const { posts, insights } = await rowsOf(ctx, query, account);
   return { slots: bestTimes(posts, insights) };
 };
 
@@ -176,7 +185,7 @@ export function registerAnalyticsRoutes(app: express.Express, ctx: Context): voi
 
   app.get("/api/analytics/:tab", async (req, res) => {
     if (!Object.hasOwn(TABS, req.params.tab)) throw new BadRequest(`Нет вкладки «${req.params.tab}»`);
-    const days = asBadRequest(() => daysSchema.parse(req.query.days));
+    const query = asBadRequest(() => querySchema.parse({ days: req.query.days, trials: req.query.trials }));
     const source = ctx.source();
     const account: Account = {
       source,
@@ -184,6 +193,6 @@ export function registerAnalyticsRoutes(app: express.Express, ctx: Context): voi
         cache.get(source, `${metric}|${breakdown}|${since.getTime()}|${until.getTime()}`, () => source.accountTotal(metric, breakdown, since, until)),
       demographics: (who, key) => cache.get(source, `${who}|${key}`, () => source.demographics(who, key)),
     };
-    res.json({ live: source.live, range: days, ...(await TABS[req.params.tab]!(ctx, days, account)) });
+    res.json({ live: source.live, range: query.days, trials: query.trials, ...(await TABS[req.params.tab]!(ctx, query, account)) });
   });
 }

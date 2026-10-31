@@ -964,7 +964,9 @@ const GENDER_LABELS = { F: "Женщины", M: "Мужчины" };
 const AUDIENCE_LABELS = { followers: "Подписчики", reached: "Охват", engaged: "Вовлечённые" };
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-state.analytics = { tab: "growth", days: 30 };
+state.analytics = { tab: "growth", days: 30, trials: true };
+/** Tabs built from posts, where trial reels can be counted or left out. */
+const POST_TABS = new Set(["content", "reels", "timing"]);
 
 const compact = (n) => (n == null ? "—" : Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 }).format(n));
 const signed = (n) => (n > 0 ? `+${num(n)}` : num(n));
@@ -1067,6 +1069,8 @@ function postLink(r, max = 46) {
   return h("a", { href: r.permalink, target: "_blank", rel: "noopener", title: firstLine(r.caption, 300) }, firstLine(r.caption, max));
 }
 
+const trialMark = (r) => (r.trial ? h("span", { class: "tag trial-mark", title: "Trial-рилс: его видят только не подписчики" }, "trial") : null);
+
 /** Posts ranked by one value, each with a bar. */
 function rankList(rows, key, format, empty = "Нет данных за период.") {
   if (!rows.length) return note(empty);
@@ -1079,7 +1083,7 @@ function rankList(rows, key, format, empty = "Нет данных за пери�
         "div",
         { class: "rank-row" },
         h("span", { class: "muted" }, kindIcon(r)),
-        postLink(r),
+        h("span", { class: "rank-title" }, postLink(r), trialMark(r)),
         h("span", { class: "num" }, format(r[key])),
         h("div", { class: "track" }, h("div", { class: "fill", style: `width:${((Math.abs(r[key]) / max) * 100).toFixed(1)}%` })),
       ),
@@ -1103,7 +1107,7 @@ function sortableTable(rows, columns, initial) {
       h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => { desc = c.key === key ? !desc : true; key = c.key; render(); } }, c.label, c.key === key ? (desc ? " ▼" : " ▲") : ""),
     );
     const body = (all ? sorted : sorted.slice(0, PAGE_ROWS)).map((r) =>
-      h("tr", {}, h("td", { class: "post-cell" }, postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)}`)), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
+      h("tr", {}, h("td", { class: "post-cell" }, postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)} `, trialMark(r))), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
     );
     const more = rows.length > PAGE_ROWS ? h("button", { class: "tag-action plain", onclick: () => { all = !all; render(); } }, all ? "Свернуть" : `Показать все (${rows.length})`) : null;
     wrap.replaceChildren(...[h("table", {}, h("tr", {}, h("th", {}, "Публикация"), head), body), more].filter(Boolean));
@@ -1226,7 +1230,7 @@ function contentView(d) {
   return h(
     "div",
     { class: "stack-lg" },
-    card("Все публикации", "рилсы, карусели и фото · нажмите на столбец, чтобы отсортировать", sortableTable(d.rows, CONTENT_COLUMNS, "reach"), note(`${d.rows.length} публ. · без trial-рилсов · ER = (лайки + комментарии + сохранения + репосты) ÷ охват`)),
+    card("Все публикации", "рилсы, карусели и фото · нажмите на столбец, чтобы отсортировать", sortableTable(d.rows, CONTENT_COLUMNS, "reach"), note(`${d.rows.length} публ. · ${d.trials ? "trial-рилсы учтены и помечены" : "без trial-рилсов"} · ER = (лайки + комментарии + сохранения + репосты) ÷ охват`)),
     h(
       "div",
       { class: "grid halves" },
@@ -1364,17 +1368,20 @@ async function analyticsPage() {
   const controls = h("div", { class: "stack" });
   const body = h("div", { class: "analytics-body" }, h("p", { class: "muted" }, "Загрузка…"));
   async function load() {
-    const { tab, days } = state.analytics;
+    const { tab, days, trials } = state.analytics;
+    const trialToggle = POST_TABS.has(tab)
+      ? h("label", { class: "inline small", title: "Trial-рилсы видят только не подписчики. Среди них бывают копии старых рилсов, выложенные другими сервисами." },
+          h("input", { type: "checkbox", checked: trials, onchange: (e) => { state.analytics.trials = e.target.checked; load(); } }), "Учитывать trial-рилсы")
+      : null;
     const range = tab === "audience"
       ? note("Демография — за текущий месяц: другого периода Instagram для неё не даёт.")
-      : h("div", { class: "row" }, h("span", { class: "muted small" }, "Период"), segmented(RANGE_OPTIONS, days, (v) => { state.analytics.days = Number(v); load(); }));
+      : h("div", { class: "row" }, h("span", { class: "muted small" }, "Период"), segmented(RANGE_OPTIONS, days, (v) => { state.analytics.days = Number(v); load(); }), trialToggle);
     controls.replaceChildren(segmented(ANALYTICS_TABS, tab, (t) => { state.analytics.tab = t; load(); }), range);
     body.classList.add("loading");
     try {
-      const data = await api(`/api/analytics/${tab}?days=${days}`);
-      if (state.analytics.tab !== tab || state.analytics.days !== days) return;
-      const capped = data.windowDays && data.windowDays < data.range ? note(`Instagram отдаёт данные аккаунта максимум за ${data.windowDays} дней — показаны последние ${data.windowDays}.`) : null;
-      body.replaceChildren(...[capped, ANALYTICS_VIEWS[tab](data)].filter(Boolean));
+      const data = await api(`/api/analytics/${tab}?days=${days}&trials=${trials ? 1 : 0}`);
+      if (state.analytics.tab !== tab || state.analytics.days !== days || state.analytics.trials !== trials) return;
+      body.replaceChildren(ANALYTICS_VIEWS[tab](data));
     } catch (e) {
       body.replaceChildren(errorBox(e));
     } finally {
@@ -1396,16 +1403,22 @@ function renderAccount(status) {
   else if (status.error) banner.append(h("div", { class: "banner error" }, `Instagram: ${status.error}`));
 }
 
+let routeId = 0;
+
 async function route() {
+  // A slow page that finishes after the user has moved on must not replace the new one.
+  const id = ++routeId;
   const name = location.hash.replace("#/", "") || "overview";
   const page = document.getElementById("page");
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === name));
   page.replaceChildren(h("p", { class: "muted" }, "Загрузка…"));
+  let content;
   try {
-    page.replaceChildren(await (PAGES[name] ?? overviewPage)());
+    content = await (PAGES[name] ?? overviewPage)();
   } catch (e) {
-    page.replaceChildren(errorBox(e));
+    content = errorBox(e);
   }
+  if (id === routeId) page.replaceChildren(content);
 }
 
 const themeSelect = document.getElementById("theme");

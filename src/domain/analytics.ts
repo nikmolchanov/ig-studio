@@ -12,6 +12,8 @@ export interface PostRow {
   kind: MediaKind;
   surface: Surface;
   postedAt: Date;
+  /** A trial reel: shown to non-followers only. */
+  trial: boolean;
   reach: number | null;
   views: number | null;
   likes: number;
@@ -41,10 +43,15 @@ const mean = (values: number[]): number | null => (values.length ? sum(values) /
 const max = (values: number[]): number | null => (values.length ? Math.max(...values) : null);
 const present = (rows: PostRow[], key: RowKey): number[] => rows.map((r) => r[key]).filter((v): v is number => v !== null);
 
-/** Grid posts published in the last `days` days. Trial reels are left out: the Trial Reels tab covers them. */
-export function postsInRange(posts: Post[], now: Date, days: number): Post[] {
+const isTrial = (post: Post): boolean => post.sharedToFeed === false;
+
+/**
+ * Posts published in the last `days` days. Trial reels count unless `trials` is false: some are the
+ * creator's own, some are copies another tool posted, and the API cannot tell which.
+ */
+export function postsInRange(posts: Post[], now: Date, days: number, trials: boolean): Post[] {
   const from = now.getTime() - days * DAY_MS;
-  return posts.filter((p) => p.postedAt.getTime() >= from && p.sharedToFeed !== false);
+  return posts.filter((p) => p.postedAt.getTime() >= from && (trials || !isTrial(p)));
 }
 
 export function postRow(post: Post, i: PostInsights): PostRow {
@@ -55,6 +62,7 @@ export function postRow(post: Post, i: PostInsights): PostRow {
     kind: post.kind,
     surface: post.surface,
     postedAt: post.postedAt,
+    trial: isTrial(post),
     reach: value(i.reach),
     views: value(i.views),
     likes: post.likes,
@@ -251,6 +259,12 @@ export function shareRows(split: AudienceSplit, keys: string[]): ShareRow[] {
     reached: reached ? (reached[key] ?? 0) : null,
     engaged: engaged ? (engaged[key] ?? 0) : null,
   }));
+}
+
+/** Each audience cut down to `keys`, e.g. gender without "U" (not given), so shares are among people who said. */
+export function only(split: AudienceSplit, keys: string[]): AudienceSplit {
+  const cut = (b: Breakdown | null) => b && Object.fromEntries(Object.entries(b).filter(([k]) => keys.includes(k)));
+  return { followers: cut(split.followers), reached: cut(split.reached), engaged: cut(split.engaged) };
 }
 
 /** The `n` biggest places: by followers first, then places that only engage. */

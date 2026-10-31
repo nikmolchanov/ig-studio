@@ -35,7 +35,6 @@ describe("GET /api/analytics/:tab", () => {
   it("builds follower growth from follows and unfollows per day", async () => {
     const { app } = setup();
     const { body } = await request(app).get("/api/analytics/growth?days=14").expect(200);
-    expect(body.windowDays).toBe(14);
     expect(body.followers).toBe(12480);
     expect(body.days).toHaveLength(14);
     expect(body.days[0].date).toBe("2026-10-13");
@@ -46,12 +45,17 @@ describe("GET /api/analytics/:tab", () => {
     expect(body.taps).toHaveProperty("EMAIL");
   });
 
-  it("caps account numbers at the 30 days Instagram keeps", async () => {
+  it("covers all 90 days: Instagram keeps account numbers that long", async () => {
     const { app } = setup();
+    const total = vi.spyOn(DemoSource.prototype, "accountTotal");
     const { body } = await request(app).get("/api/analytics/growth?days=90").expect(200);
-    expect(body).toMatchObject({ range: 90, windowDays: 30 });
-    expect(body.days).toHaveLength(30);
-    expect((await request(app).get("/api/analytics/reach?days=90").expect(200)).body).toMatchObject({ windowDays: 30 });
+    expect(body.range).toBe(90);
+    expect(body.days).toHaveLength(90);
+    expect(body.days[0].date).toBe("2026-07-29");
+    const reach = (await request(app).get("/api/analytics/reach?days=90").expect(200)).body;
+    expect(reach.daily).toHaveLength(90);
+    const [, , since, until] = total.mock.calls.find(([metric, breakdown]) => metric === "reach" && breakdown === "follow_type")!;
+    expect((until.getTime() - since.getTime()) / DAY_MS).toBe(90);
   });
 
   it("asks Instagram for each day once and answers repeats from the cache", async () => {
@@ -125,7 +129,11 @@ describe("GET /api/analytics/:tab", () => {
     const { app } = setup();
     const { body } = await request(app).get("/api/analytics/audience").expect(200);
     expect(body.age.map((r: { key: string }) => r.key)).toEqual(["13-17", "18-24", "25-34", "35-44", "45-54", "55-64", "65+"]);
-    expect(body.gender.map((r: { key: string }) => r.key)).toEqual(["F", "M"]);
+    // Shares among people who gave a gender: the demo's 2% unknown is left out.
+    expect(body.gender).toEqual([
+      { key: "F", followers: 38 / 98, reached: 45 / 98, engaged: 55 / 98 },
+      { key: "M", followers: 60 / 98, reached: 53 / 98, engaged: 43 / 98 },
+    ]);
     expect(body.country).toHaveLength(6);
     expect(body.age[2]).toEqual({ key: "25-34", followers: 0.52, reached: 0.41, engaged: 0.44 });
     expect(body.city[0]).toMatchObject({ key: "Moscow, Moscow", followers: expect.any(Number), reached: expect.any(Number), engaged: expect.any(Number) });
@@ -143,13 +151,18 @@ describe("GET /api/analytics/:tab", () => {
     expect(body.takeaways).toEqual([]);
   });
 
-  it("ranks the period's grid posts and leaves trial reels out", async () => {
+  it("ranks the period's posts with trial reels marked, and without them when asked", async () => {
     const { app } = setup();
     const { body } = await request(app).get("/api/analytics/content?days=14").expect(200);
     const from = now.getTime() - 14 * DAY_MS;
     expect(body.rows.length).toBeGreaterThan(2);
     expect(body.rows.every((r: { postedAt: string }) => Date.parse(r.postedAt) >= from)).toBe(true);
-    expect(body.rows.map((r: { id: string }) => r.id)).not.toContain("demo-2");
+    expect(body.rows.find((r: { id: string }) => r.id === "demo-2")).toMatchObject({ trial: true });
+    const without = (await request(app).get("/api/analytics/content?days=14&trials=0").expect(200)).body;
+    expect(without.rows.map((r: { id: string }) => r.id)).not.toContain("demo-2");
+    expect(without.rows).toHaveLength(body.rows.length - 2);
+    expect((await request(app).get("/api/analytics/reels?trials=0").expect(200)).body.rows.every((r: { trial: boolean }) => !r.trial)).toBe(true);
+    await request(app).get("/api/analytics/content?trials=yes").expect(400);
     for (const list of ["topEr", "topShares", "topSaves", "weakest"]) expect(body[list].length).toBeGreaterThan(0);
     const weakest = body.weakest.map((r: { er: number }) => r.er);
     expect(weakest).toEqual([...weakest].sort((a, b) => a - b));

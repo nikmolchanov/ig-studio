@@ -201,7 +201,10 @@ button.tag-action::after { content: " →"; opacity: 0.6; }
 .chart .zero { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .rank-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 8px; align-items: baseline; padding: 5px 0; }
 .rank-row.plain { grid-template-columns: minmax(0, 1fr) auto; }
+.rank-title { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .rank-row a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); text-decoration: none; }
+.trial-mark { font-size: 11px; padding: 0 7px; color: var(--s-reached); flex-shrink: 0; }
+label.inline.small { font-size: 12px; margin-left: 8px; }
 .rank-row a:hover { text-decoration: underline; }
 .rank-row .num { font-variant-numeric: tabular-nums; font-weight: 600; }
 .rank-row .track { grid-column: 2 / -1; }
