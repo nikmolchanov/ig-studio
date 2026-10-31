@@ -851,56 +851,93 @@ function estimate(elapsed, expected) {
   return r <= 1 ? 90 * r : 90 + 9 * (1 - Math.exp(-(r - 1) * 2));
 }
 
-/** A live progress bar with percent, time against the usual and the steps Claude has taken. */
-function progressView(expected) {
-  const started = Date.now();
+/**
+ * One lane per skill: its own draft, run, progress and answer, so several skills work at once.
+ * Lanes live outside the page, so a run keeps going while the user looks at another tab.
+ */
+const lanes = new Map();
+const laneListeners = new Set();
+/** Past runs, for each skill's usual run time. */
+let knownRuns = [];
+
+function lane(skill) {
+  if (!lanes.has(skill)) lanes.set(skill, { skill, status: "idle", draft: "", turns: [], runId: null, sessionId: null, live: "", steps: [], started: 0, expected: 0, error: null, unseen: false });
+  return lanes.get(skill);
+}
+
+const laneChanged = (skill) => laneListeners.forEach((listener) => listener(skill));
+const runningLanes = () => [...lanes.values()].filter((l) => l.status === "running");
+const lanePercent = (l) => Math.floor(estimate(Date.now() - l.started, l.expected));
+
+/** Streams one request into the skill's lane; `shown` is the user's turn as it appears in the lane. */
+async function runInLane(skill, path, body, shown) {
+  const l = lane(skill);
+  Object.assign(l, { status: "running", live: "", steps: [], started: Date.now(), expected: typicalMs(knownRuns, skill), error: null, unseen: false });
+  l.turns = [...l.turns, { role: "user", text: shown }];
+  laneChanged(skill);
+  try {
+    await stream(path, body, (name, data) => {
+      if (name === "delta") l.live += data.text;
+      if (name === "tool") {
+        const label = TOOL_STEPS[data.name] ?? "Работаю над задачей";
+        if (l.steps.at(-1) !== label) l.steps.push(label);
+      }
+      if (name === "error") l.error = data.message;
+      if (name === "done") Object.assign(l, { turns: data.turns, runId: data.id, sessionId: data.sessionId });
+      laneChanged(skill);
+    });
+    l.status = l.error ? "error" : "done";
+  } catch (e) {
+    Object.assign(l, { status: "error", error: e.message });
+  }
+  // Finished while the user was looking elsewhere: the skill list marks it.
+  l.unseen = state.studio.skill !== skill || !document.querySelector(".studio");
+  laneChanged(skill);
+}
+
+/** The app menu shows how many skills are working, wherever the user is. */
+function updateStudioNav() {
+  const link = document.querySelector('#nav a[data-page="studio"]');
+  if (!link) return;
+  const n = runningLanes().length;
+  const done = [...lanes.values()].filter((l) => l.unseen).length;
+  link.textContent = `AI-студия${n ? ` · ${n} в работе` : done ? " · ● готово" : ""}`;
+}
+laneListeners.add(updateStudioNav);
+
+/** A live progress bar for a running lane: percent, time against the usual, steps; it stops when the lane does. */
+function laneProgress(l) {
   const fill = h("div", { class: "fill" });
   const bar = h("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0" }, fill);
   const percent = h("strong", { class: "percent" }, "0%");
-  const current = h("span", {}, "Запускаю скилл");
   const time = h("div", { class: "muted small" });
-  const steps = h("ol", { class: "steps" });
-  const details = h("details", { class: "step-details" }, h("summary", { class: "muted small" }, "Что Claude уже сделал"), steps);
-  const box = h("div", { class: "progress" }, h("div", { class: "row spread" }, h("span", { class: "row" }, h("span", { class: "spinner" }), current), percent), bar, time, details);
-  let last = null;
-  const show = (p) => {
+  const current = l.steps.at(-1) ?? "Запускаю скилл";
+  const steps = h("ol", { class: "steps" }, l.steps.map((s, i) => h("li", { class: i === l.steps.length - 1 ? "now" : "done" }, s)));
+  const box = h("div", { class: "progress" },
+    h("div", { class: "row spread" }, h("span", { class: "row" }, h("span", { class: "spinner" }), `${current}…`), percent), bar, time,
+    h("details", { class: "step-details" }, h("summary", { class: "muted small" }, "Что Claude уже сделал"), steps));
+  const tick = () => {
+    if (!box.isConnected && box.dataset.mounted) return clearInterval(timer);
+    const elapsed = Date.now() - l.started;
+    const p = estimate(elapsed, l.expected);
     fill.style.width = `${p.toFixed(1)}%`;
     percent.textContent = `${Math.floor(p)}%`;
     bar.setAttribute("aria-valuenow", String(Math.floor(p)));
-  };
-  const tick = () => {
-    const elapsed = Date.now() - started;
-    show(estimate(elapsed, expected));
-    time.textContent = elapsed <= expected
-      ? `${clock(elapsed)} из ~${clock(expected)} · оценка по прошлым запускам этого скилла`
-      : `${clock(elapsed)} · дольше обычного (~${clock(expected)}), Claude ещё работает`;
+    time.textContent = elapsed <= l.expected
+      ? `${clock(elapsed)} из ~${clock(l.expected)} · оценка по прошлым запускам этого скилла`
+      : `${clock(elapsed)} · дольше обычного (~${clock(l.expected)}), Claude ещё работает`;
+    if (box.isConnected) box.dataset.mounted = "1";
   };
   tick();
   const timer = setInterval(tick, 500);
-  return {
-    box,
-    step(tool) {
-      const label = TOOL_STEPS[tool] ?? "Работаю над задачей";
-      if (label === last) return;
-      last = label;
-      current.textContent = `${label}…`;
-      steps.querySelectorAll("li.now").forEach((li) => li.classList.replace("now", "done"));
-      steps.append(h("li", { class: "now" }, label));
-    },
-    /** Fills the bar when the answer is in; the caller replaces the box right after. */
-    finish() {
-      clearInterval(timer);
-      show(100);
-    },
-    stop: () => clearInterval(timer),
-  };
+  return box;
 }
 
 async function studioPage() {
   const [skills, runs, posts] = await Promise.all([api("/api/skills"), api("/api/ai/runs"), api("/api/posts?limit=20")]);
+  knownRuns = runs;
   const s = state.studio;
   const request = h("textarea", { rows: 5 });
-  request.value = s.request;
   const includeAccount = h("input", { type: "checkbox" });
   const usePlaybook = h("input", { type: "checkbox", checked: true });
   const postSelect = h("select", {}, h("option", { value: "" }, "— не выбран —"), posts.map((r) => h("option", { value: r.post.id }, `${date(r.post.postedAt)} · ${firstLine(r.post.caption, 50)}`)));
@@ -910,23 +947,90 @@ async function studioPage() {
   const postSlot = h("div");
   const skillHead = h("div");
   const examples = h("div", { class: "examples" });
-  const conversation = h("div", { class: "stack" });
-  const live = h("div", { class: "output" });
-  const followUp = h("textarea", { rows: 2, placeholder: "Например: сделай второй вариант смешнее" });
-  const sendButton = h("button", { onclick: () => sendFollowUp() }, "Отправить");
-  const actions = h("div", { class: "row result-actions", hidden: true });
-  const followBox = h("div", { class: "stack-sm follow", hidden: true },
-    h("label", {}, "Хотите поправить? Напишите, что изменить — Claude продолжит этот же разговор"),
-    h("div", { class: "examples" }, FOLLOW_UPS.map((text) => h("button", { class: "chip-button", onclick: () => { followUp.value = text; followUp.focus(); } }, text))),
-    h("div", { class: "row" }, h("div", { style: "flex:1;min-width:220px" }, followUp), sendButton));
-  const empty = h("div", { class: "empty muted" },
-    h("strong", {}, "Здесь появится ответ"),
-    h("p", { class: "small" }, "Выберите задачу слева, опишите её своими словами или нажмите на пример и запустите. Claude работает на вашем компьютере через ваш Claude Code."));
+  const result = h("div", { class: "panel stack" });
+  const working = h("div", { class: "working small" });
   const runButton = h("button", { class: "primary", onclick: () => run() }, "Запустить");
+  const runHint = h("span", { class: "muted small" }, "⌘ + Enter — запустить с клавиатуры. Пока скилл работает, можно запускать другие.");
   const skillButtons = new Map();
+  const historyBox = h("div");
+
+  const current = () => lane(s.skill);
+
+  function badge(l) {
+    if (l.status === "running") return h("span", { class: "lane-badge" }, h("span", { class: "spinner" }), `${lanePercent(l)}%`);
+    if (l.unseen) return h("span", { class: `lane-badge ${l.status === "error" ? "error" : "ok"}` }, l.status === "error" ? "! ошибка" : "● готово");
+    return null;
+  }
+
+  function renderBadges() {
+    skillButtons.forEach((b, id) => b.querySelector(".lane-slot").replaceChildren(...[badge(lane(id))].filter(Boolean)));
+    const busyLanes = runningLanes();
+    working.replaceChildren(...(busyLanes.length ? ["Сейчас работают: ", ...busyLanes.map((l, i) => h("button", { class: "chip-button", onclick: () => selectSkill(l.skill) }, `${i ? "" : ""}${SKILL_LABELS[l.skill] ?? l.skill} · ${lanePercent(l)}%`))] : []));
+  }
+
+  function renderRunButton() {
+    const running = current().status === "running";
+    runButton.disabled = running;
+    runButton.textContent = running ? "Этот скилл работает…" : "Запустить";
+  }
+
+  function laneAnswer(l) {
+    return [...l.turns].reverse().find((t) => t.role !== "user")?.text ?? "";
+  }
+
+  function resultActions(l) {
+    const answer = laneAnswer(l);
+    if (!answer || l.status === "running") return [];
+    const checkSlot = h("div");
+    const copyButton = h("button", { onclick: async () => {
+      await navigator.clipboard.writeText(answer).catch(() => {});
+      copyButton.textContent = "✓ Скопировано";
+      setTimeout(() => { copyButton.textContent = "Скопировать ответ"; }, 1500);
+    } }, "Скопировать ответ");
+    const startOver = h("button", { onclick: () => {
+      Object.assign(l, { status: "idle", turns: [], runId: null, sessionId: null, live: "", error: null });
+      laneChanged(l.skill);
+      request.focus();
+    } }, "Новая задача");
+    const checkButton = h("button", { onclick: () => checkSlot.replaceChildren(...(checkSlot.firstChild ? [] : [textToolsPanel(answer)])) }, "Проверить текст");
+    return [h("div", { class: "row result-actions" }, copyButton, checkButton, startOver), checkSlot];
+  }
+
+  function followBox(l) {
+    if (!l.sessionId || l.status === "running") return null;
+    const followUp = h("textarea", { rows: 2, placeholder: "Например: сделай второй вариант смешнее" });
+    const send = () => {
+      if (!followUp.value.trim()) return;
+      runInLane(l.skill, `/api/ai/runs/${l.runId}/messages`, { message: followUp.value }, followUp.value);
+    };
+    followUp.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); });
+    return h("div", { class: "stack-sm follow" },
+      h("label", {}, "Хотите поправить? Напишите, что изменить — Claude продолжит этот же разговор"),
+      h("div", { class: "examples" }, FOLLOW_UPS.map((text) => h("button", { class: "chip-button", onclick: () => { followUp.value = text; followUp.focus(); } }, text))),
+      h("div", { class: "row" }, h("div", { style: "flex:1;min-width:220px" }, followUp), h("button", { onclick: send }, "Отправить")));
+  }
+
+  /** The selected skill's lane: its conversation, live progress and answer, or an empty state. */
+  function renderResult() {
+    const l = current();
+    if (!l.turns.length) {
+      return result.replaceChildren(h("div", { class: "empty muted" }, h("strong", {}, `Здесь появится ответ «${SKILL_LABELS[l.skill] ?? l.skill}»`),
+        h("p", { class: "small" }, "Опишите задачу своими словами или нажмите на пример и запустите. Каждый скилл работает отдельно: можно запустить несколько и переключаться между ними.")));
+    }
+    result.replaceChildren(...[
+      ...renderTurns(l.turns),
+      l.status === "running" ? laneProgress(l) : null,
+      l.status === "running" && l.live ? markdown(l.live) : null,
+      l.status === "error" ? errorBox(new Error(l.error)) : null,
+      ...resultActions(l),
+      followBox(l),
+    ].filter(Boolean));
+  }
 
   function selectSkill(id) {
     s.skill = id;
+    const l = lane(id);
+    l.unseen = false;
     const guide = SKILL_GUIDE[id] ?? { what: skills.find((x) => x.id === id)?.description ?? "", get: "", ask: "", examples: [] };
     skillButtons.forEach((b, key) => b.classList.toggle("active", key === id));
     skillHead.replaceChildren(
@@ -934,10 +1038,11 @@ async function studioPage() {
       h("p", {}, guide.what),
       guide.get ? h("p", { class: "muted" }, h("strong", {}, "Что получите: "), guide.get) : null,
     );
+    request.value = l.draft;
     request.placeholder = guide.ask || "Опишите задачу своими словами";
     examples.replaceChildren(
       ...(guide.examples.length ? [h("span", { class: "muted small" }, "Например:")] : []),
-      ...guide.examples.map((text) => h("button", { class: "chip-button", onclick: () => { request.value = text; request.focus(); } }, text)),
+      ...guide.examples.map((text) => h("button", { class: "chip-button", onclick: () => { request.value = l.draft = text; request.focus(); } }, text)),
     );
     includeAccount.checked = ACCOUNT_SKILLS.has(id);
     // The post field matters for replies; elsewhere it waits under "Дополнительно".
@@ -947,110 +1052,89 @@ async function studioPage() {
       extras.append(postField);
       postSlot.replaceChildren(extras);
     }
+    renderRunButton();
+    renderResult();
+    renderBadges();
+    updateStudioNav();
   }
 
-  let answer = "";
-
-  function showRun(run) {
-    s.runId = run.id;
-    empty.remove();
-    conversation.replaceChildren(...renderTurns(run.turns));
-    answer = [...run.turns].reverse().find((t) => t.role !== "user")?.text ?? "";
-    actions.hidden = !answer;
-    followBox.hidden = !run.sessionId;
-  }
-
-  async function consume(path, body) {
-    let text = "";
-    const progress = progressView(typicalMs(runs, s.skill));
-    live.replaceChildren(progress.box);
-    actions.hidden = true;
-    try {
-      await stream(path, body, (name, data) => {
-        if (name === "delta") live.replaceChildren(progress.box, markdown((text += data.text)));
-        if (name === "tool") progress.step(data.name);
-        if (name === "error") live.replaceChildren(errorBox(new Error(data.message)));
-        if (name === "done") {
-          progress.finish();
-          live.replaceChildren();
-          showRun(data);
-        }
-      });
-    } finally {
-      progress.stop();
-    }
-  }
-
-  async function run() {
+  function run() {
+    const l = current();
+    if (l.status === "running") return;
     if (!request.value.trim()) {
       request.focus();
       request.classList.add("attention");
       setTimeout(() => request.classList.remove("attention"), 1200);
       return;
     }
-    const done = busy(runButton, "Работаю…");
-    empty.remove();
-    answer = "";
-    conversation.replaceChildren(h("div", { class: "turn-user" }, request.value));
-    try {
-      await consume("/api/ai/runs", { skill: s.skill, request: request.value, includeAccount: includeAccount.checked, usePlaybook: usePlaybook.checked, ...(postSelect.value ? { postId: postSelect.value } : {}) });
-    } catch (err) {
-      live.replaceChildren(errorBox(err));
-    } finally {
-      done();
-    }
+    const text = request.value;
+    Object.assign(l, { turns: [], runId: null, sessionId: null });
+    runInLane(l.skill, "/api/ai/runs", { skill: l.skill, request: text, includeAccount: includeAccount.checked, usePlaybook: usePlaybook.checked, ...(postSelect.value ? { postId: postSelect.value } : {}) }, text);
   }
 
-  async function sendFollowUp() {
-    if (!followUp.value.trim() || !s.runId) return;
-    const done = busy(sendButton, "…");
-    conversation.append(h("div", { class: "turn-user" }, followUp.value));
-    try {
-      await consume(`/api/ai/runs/${s.runId}/messages`, { message: followUp.value });
-      followUp.value = "";
-    } catch (err) {
-      live.replaceChildren(errorBox(err));
-    } finally {
-      done();
-    }
+  async function refreshHistory() {
+    knownRuns = await api("/api/ai/runs").catch(() => knownRuns);
+    historyBox.replaceChildren(...(knownRuns.length
+      ? knownRuns.map((r) => h("button", { onclick: () => openRun(r) }, h("div", {}, r.title || r.skill), h("div", { class: "muted small" }, `${SKILL_LABELS[r.skill] ?? r.skill} · ${date(r.updatedAt)}`)))
+      : [h("p", { class: "muted small" }, "Здесь будут ваши прошлые запросы.")]));
   }
 
-  const copyButton = h("button", {
-    onclick: async () => {
-      await navigator.clipboard.writeText(answer).catch(() => {});
-      copyButton.textContent = "✓ Скопировано";
-      setTimeout(() => { copyButton.textContent = "Скопировать ответ"; }, 1500);
-    },
-  }, "Скопировать ответ");
-  const startOver = h("button", { onclick: () => { s.runId = null; request.value = ""; conversation.replaceChildren(empty); actions.hidden = true; followBox.hidden = true; checkSlot.replaceChildren(); request.focus(); } }, "Новая задача");
-  const checkSlot = h("div");
-  const checkButton = h("button", { onclick: () => checkSlot.replaceChildren(...(checkSlot.firstChild ? [] : [textToolsPanel(answer)])) }, "Проверить текст");
-  actions.append(copyButton, checkButton, startOver);
+  function openRun(r) {
+    const l = lane(r.skill);
+    if (l.status === "running") {
+      selectSkill(r.skill);
+      return alert("Этот скилл сейчас работает. Дождитесь ответа, потом откройте прошлый запрос.");
+    }
+    Object.assign(l, { status: "done", turns: r.turns, runId: r.id, sessionId: r.sessionId, live: "", error: null });
+    selectSkill(r.skill);
+  }
 
+  request.addEventListener("input", () => { current().draft = request.value; });
   request.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run(); });
-  followUp.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendFollowUp(); });
 
   const groups = SKILL_GROUPS.map(([title, ids]) =>
     h("div", { class: "skill-group" }, h("div", { class: "group-title muted small" }, title),
       ids.filter((id) => skills.some((x) => x.id === id)).map((id) => {
-        const button = h("button", { onclick: () => selectSkill(id) }, h("div", {}, SKILL_LABELS[id] ?? id), h("div", { class: "skill-what" }, SKILL_GUIDE[id]?.what ?? ""));
+        const button = h("button", { onclick: () => selectSkill(id) },
+          h("div", { class: "row spread" }, h("span", {}, SKILL_LABELS[id] ?? id), h("span", { class: "lane-slot" })),
+          h("div", { class: "skill-what" }, SKILL_GUIDE[id]?.what ?? ""));
         skillButtons.set(id, button);
         return button;
       })));
-  selectSkill(s.skill);
-  conversation.replaceChildren(empty);
 
-  const history = runs.map((r) => h("button", { onclick: () => { selectSkill(r.skill); showRun(r); } }, h("div", {}, r.title || r.skill), h("div", { class: "muted small" }, `${SKILL_LABELS[r.skill] ?? r.skill} · ${date(r.updatedAt)}`)));
+  // Any lane's change redraws what this page shows of it; the listener leaves with the page.
+  const page = h("div", {});
+  const onLane = (skill) => {
+    if (!page.isConnected && page.dataset.mounted) return laneListeners.delete(onLane);
+    if (skill === s.skill) {
+      renderRunButton();
+      renderResult();
+    }
+    renderBadges();
+    if (lane(skill).status !== "running") refreshHistory();
+  };
+  laneListeners.add(onLane);
+  // Percentages in the skill list move with time, not only with events.
+  const badgeTimer = setInterval(() => {
+    if (!page.isConnected && page.dataset.mounted) return clearInterval(badgeTimer);
+    if (page.isConnected) page.dataset.mounted = "1";
+    if (runningLanes().length) renderBadges();
+  }, 1000);
 
   const option = (input, title, hint) => h("label", { class: "option" }, input, h("span", {}, h("span", { class: "option-title" }, title), h("span", { class: "muted small" }, hint)));
 
-  return h(
-    "div",
-    {},
+  const knownSkill = skills.some((x) => x.id === s.skill) ? s.skill : "ig-reel";
+  if (s.request) lane(knownSkill).draft = s.request;
+  s.request = "";
+  await refreshHistory();
+  selectSkill(knownSkill);
+
+  page.append(
     h("h1", {}, "AI-студия"),
-    h("p", { class: "muted lead" }, "Помощник для Instagram: выберите задачу, опишите её своими словами — Claude напишет черновик. Ничего не публикуется само: вы копируете и публикуете, когда готово."),
+    h("p", { class: "muted lead" }, "Помощник для Instagram: выберите задачу, опишите её своими словами — Claude напишет черновик. Можно запустить несколько задач сразу: у каждой свой прогресс и ответ. Ничего не публикуется само."),
+    working,
     h("div", { class: "studio" },
-      h("div", { class: "skills" }, groups, h("h2", {}, "История"), history.length ? history : h("p", { class: "muted small" }, "Здесь будут ваши прошлые запросы.")),
+      h("div", { class: "skills" }, groups, h("h2", {}, "История"), historyBox),
       h("div", { class: "stack" },
         h("div", { class: "panel stack" },
           skillHead,
@@ -1059,9 +1143,10 @@ async function studioPage() {
             option(includeAccount, "Учесть мою статистику", "Claude увидит профиль и лучшие посты с цифрами, чтобы советовать именно для вашего аккаунта."),
             option(usePlaybook, "Правила вирусных рилсов", "Проверенные правила вирусных рилсов: сильный хук в первые 3 секунды, без приветствий, один призыв к действию.")),
           postSlot,
-          h("div", { class: "row" }, runButton, h("span", { class: "muted small" }, "⌘ + Enter — запустить с клавиатуры"))),
-        h("div", { class: "panel stack" }, conversation, live, actions, checkSlot, followBox))),
+          h("div", { class: "row" }, runButton, runHint)),
+        result)),
   );
+  return page;
 }
 
 /** Russian names and hints for the sections of voice.md: the template is in English. */
