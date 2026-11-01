@@ -290,6 +290,9 @@ describe("parseSkillMeta", () => {
   it("reads a one-line description", () => {
     expect(parseSkillMeta("---\ndescription: Short one.\nname: ig-y\n---\n")).toEqual({ name: "ig-y", description: "Short one." });
   });
+  it("leaves the name empty when the frontmatter has none", () => {
+    expect(parseSkillMeta("---\ndescription: Short one.\n---\n")).toEqual({ name: "", description: "Short one." });
+  });
   it("returns an empty name when the frontmatter has none", () => {
     expect(parseSkillMeta("---\ndescription: d\n---\n")).toEqual({ name: "", description: "d" });
   });
@@ -341,11 +344,12 @@ describe("context", () => {
       { id: "fresh", media_type: "VIDEO", media_product_type: "REELS", permalink: "p", timestamp: "2026-10-26T12:00:00+0000" },
       { id: "nostats", media_type: "IMAGE", permalink: "p", timestamp: "2026-10-26T12:00:00+0000" },
       { id: "old", media_type: "VIDEO", media_product_type: "REELS", permalink: "p", timestamp: "2026-10-01T12:00:00+0000" },
+      { id: "week", media_type: "VIDEO", media_product_type: "REELS", permalink: "p", timestamp: "2026-10-20T12:00:00+0000" },
     ];
     const fetch = (async (url: string | URL) => {
       const u = new URL(String(url));
       if (u.pathname.endsWith("/me/media")) return new Response(JSON.stringify({ data: media }));
-      const views = u.pathname.includes("/fresh/") && u.searchParams.get("metric")!.includes("views") ? [{ name: "views", values: [{ value: 500 }] }] : [];
+      const views = /\/(fresh|week)\//.test(u.pathname) && u.searchParams.get("metric")!.includes("views") ? [{ name: "views", values: [{ value: 500 }] }] : [];
       return new Response(JSON.stringify({ data: views }));
     }) as typeof globalThis.fetch;
     const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
@@ -357,7 +361,7 @@ describe("context", () => {
     expect(await ctx.recordViews()).toBe(0); // within the hour
     clock = new Date(clock.getTime() + 60_000);
     expect(await ctx.recordViews()).toBe(1);
-    expect(ctx.store.viewSnapshots(["fresh", "nostats", "old"]).map((s) => [s.postId, s.views])).toEqual([
+    expect(ctx.store.viewSnapshots(["fresh", "nostats", "old", "week"]).map((s) => [s.postId, s.views])).toEqual([
       ["fresh", 500],
       ["fresh", 500],
     ]);
@@ -407,6 +411,19 @@ describe("insights kept in the database", () => {
     expect(calls()).toBe(1);
     clock = new Date(clock.getTime() + 1);
     expect((await open().insights(old))[old[0]!.id]).toEqual({ reach: 2 });
+  });
+
+  it("treats a post exactly a week old as young, refreshing it after ten minutes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
+    let clock = new Date("2026-10-27T12:00:00Z");
+    const { fetch } = counting();
+    const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: "", voicePath: "", claudeBin: "claude", fetch, now: () => clock });
+    ctx.storeToken("T");
+    const [demo] = await new DemoSource(clock).posts(1);
+    const post = { ...demo!, postedAt: new Date(clock.getTime() - 7 * 86_400_000 + 11 * 60_000) };
+    expect((await ctx.insights([post]))[post.id]).toEqual({ reach: 1 });
+    clock = new Date(clock.getTime() + 11 * 60_000);
+    expect((await ctx.insights([post]))[post.id]).toEqual({ reach: 2 });
   });
 
   it("asks again after a failure instead of keeping the empty answer", async () => {
@@ -507,6 +524,8 @@ describe("login through a normal Instagram tab", () => {
     }) as typeof globalThis.fetch;
     const { app, ctx } = setup(fetch);
     await request(app).post("/api/auth/exchange").send({ pasted: "https://localhost/ig-studio/callback?code=C#_" }).expect(400);
+    await request(app).put("/api/settings").send({ igAppId: "123" }).expect(200);
+    expect((await request(app).post("/api/auth/exchange").send({ pasted: "https://localhost/ig-studio/callback?code=C#_" }).expect(400)).body.error).toContain("секрет");
     await request(app).put("/api/settings").send({ igAppId: "123", igAppSecret: "S" }).expect(200);
     const res = await request(app).post("/api/auth/exchange").send({ pasted: "https://localhost/ig-studio/callback?code=C#_" }).expect(200);
     expect(res.body).toEqual({ ok: true, username: "nicetas.leonidas", expiresInSeconds: 5184000 });

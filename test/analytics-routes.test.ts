@@ -103,6 +103,19 @@ describe("GET /api/analytics/:tab", () => {
     expect(again.days).toEqual(first.days);
   });
 
+  it("counts a day as closed exactly eight days after it ended", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ig-analytics-"));
+    const midnight = new Date("2026-10-27T00:00:00Z");
+    const pluginDir = join(import.meta.dirname, "../vendor/instagram-agent");
+    const open = () => createApp(createContext({ dataDir: dir, dbPath: join(dir, "db.sqlite"), pluginDir, voicePath: join(dir, "v.md"), claudeBin: "claude", now: () => midnight }));
+    const total = vi.spyOn(DemoSource.prototype, "accountTotal");
+    await request(open()).get("/api/analytics/growth?days=30").expect(200);
+    total.mockClear();
+    await request(open()).get("/api/analytics/growth?days=30").expect(200);
+    // The day that ended on 19 October, exactly eight days before, is kept with the 21 before it.
+    expect(total).toHaveBeenCalledTimes(9);
+  });
+
   it("asks again after a failure instead of caching it", async () => {
     const { app } = setup();
     const total = vi.spyOn(DemoSource.prototype, "accountTotal").mockRejectedValueOnce(new Error("busy"));

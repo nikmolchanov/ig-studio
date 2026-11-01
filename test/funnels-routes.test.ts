@@ -221,6 +221,25 @@ describe("funnels in live mode", () => {
     expect(c!.events.slice(3).map((e) => e.kind)).toEqual(["reply", "not_following", "reply", "delivered"]);
   });
 
+  it("remembers a message right at the edge of the overlap, so it is not answered twice", async () => {
+    const { app, engine } = setup();
+    const { id } = (await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200)).body;
+    await request(app).post("/api/funnels/check").expect(200);
+    vi.spyOn(DemoSource.prototype, "followsMe").mockResolvedValue(false);
+    const incoming = vi.spyOn(DemoSource.prototype, "incomingMessages");
+    const message = vi.spyOn(DemoSource.prototype, "sendMessage");
+    clock = new Date(clock.getTime() + 61_000);
+    const edge = { id: "m1", userId: "demo-user-demo-2-c3", text: "да", at: new Date(clock.getTime() - 5 * 60_000) };
+    incoming.mockResolvedValueOnce([edge]);
+    await engine.tick();
+    // Still not following, so a second answer would be the same message read twice.
+    clock = new Date(clock.getTime() + 61_000);
+    incoming.mockResolvedValueOnce([edge]);
+    await engine.tick();
+    expect((await contactsOf(app, id))[0]!.events.filter((e) => e.kind === "reply")).toHaveLength(1);
+    expect(message).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the same messages again after Instagram failed to give them", async () => {
     const { app, engine } = setup();
     await request(app).post("/api/funnels").send({ config: { ...config, postIds: ["demo-2"] }, mode: "live" }).expect(200);

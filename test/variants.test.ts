@@ -53,6 +53,7 @@ describe("pickCandidates", () => {
   it("counts a reel exactly three days old as mature and ranks an unknown multiple below zero", () => {
     const edge = [c("unknown", 5, null), c("zero", 5, 0), c("three", 3, 0.1)];
     expect(pickCandidates(edge, { used: new Set(), skipWords: [], count: 3, now: NOW }).map((r) => r.id)).toEqual(["three", "zero", "unknown"]);
+    expect(pickCandidates([...edge].reverse(), { used: new Set(), skipWords: [], count: 3, now: NOW }).map((r) => r.id)).toEqual(["three", "zero", "unknown"]);
   });
 });
 

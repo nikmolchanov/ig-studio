@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -60,5 +60,7 @@ describe("page version", () => {
     writeFileSync(join(publicDir, "app.js"), "version two");
     expect((await request(app).get("/api/version").expect(200)).body.version).not.toBe(first);
     expect((await request(app).get("/app.js").expect(200)).text).toBe("version two");
+    rmSync(join(publicDir, "styles.css"));
+    expect((await request(app).get("/api/version").expect(200)).body.version).toMatch(/-$/);
   });
 });

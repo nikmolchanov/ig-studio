@@ -5,3 +5,4 @@ target
 target.noindex/
 .metrics/
 .env
+.DS_Store

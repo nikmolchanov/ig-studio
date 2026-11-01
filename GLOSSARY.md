@@ -47,3 +47,11 @@
 | **Reshare** | The reel shrunk onto a blurred, darkened copy of itself on a 1080×1920 canvas, so Instagram does not see a duplicate. |
 | **Text image** | A transparent PNG of one subtitle or title line, drawn by tools/render-text.swift as wide as the video; ffmpeg overlays it between its start and end. |
 | **Reels AI** | Claude's look at frames of the top, middle and bottom three reels of 90 days by views, then a comparison of the groups; analyses kept a week. |
+| **Funnel** | A keyword in a comment starts a conversation in Direct: public answer, first message (private reply), then on the person's answer the link — or first a request to follow. Test or live mode; active or paused. |
+| **Contact** | A person a funnel caught: their comment, Direct id once known, stage (dm_sent → awaiting_follow → delivered) and every event. One per funnel and comment. |
+| **Test mode** | A funnel that catches comments and notes what it would send ("Тест, не отправлено: …") without sending; replies are simulated. New funnels start in it. |
+| **Private reply** | A Direct message sent in reply to a comment (`recipient.comment_id`); it reveals the person's Direct id. Instagram allows a link only after the person writes back. |
+| **Follow gate** | The link goes only to followers (`is_user_follow_business`); when Instagram cannot tell, the link goes out. |
+| **Lane** | One skill's run in the AI studio: draft, progress, answer, follow-ups. Lanes run in parallel and outlive the page; a run still on the server reappears after a reload. |
+| **Closed day** | A day whose follows and unfollows ended more than eight days ago; Instagram no longer changes it, so it is kept for good. |
+| **Hook candidates** | Up to eight moments ffmpeg finds promising (each shot's start, then the most colourful and moving windows); Claude picks the opening among them. |

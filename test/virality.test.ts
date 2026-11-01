@@ -203,6 +203,8 @@ describe("analyze", () => {
     const topic = report.topics[0]!;
     const members = report.posts.filter((p) => p.topics.includes(topic.key)).map((p) => p.post.id);
     expect(topic.examples.every((e) => members.includes(e.id))).toBe(true);
+    const rated = report.posts.filter((p) => p.mature && p.multiple !== null && p.topics.includes(topic.key));
+    expect(topic.examples[0]!.multiple).toBe(Math.max(...rated.map((p) => p.multiple!)));
   });
   it("seeds a niche research request with the account's own topics", () => {
     const brief = nicheBrief(report, "Дрон-видео из путешествий");

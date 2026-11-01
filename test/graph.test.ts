@@ -560,9 +560,14 @@ describe("messaging", () => {
   });
 
   it("asks whether a person follows the account, and says null when Instagram does not tell", async () => {
-    const { graph, calls } = source({ [`GET ${G}/IGSID1`]: () => ({ id: "IGSID1", is_user_follow_business: true }), [`GET ${G}/IGSID2`]: () => ({ id: "IGSID2" }) });
+    const { graph, calls } = source({
+      [`GET ${G}/IGSID1`]: () => ({ id: "IGSID1", is_user_follow_business: true }),
+      [`GET ${G}/IGSID2`]: () => ({ id: "IGSID2" }),
+      [`GET ${G}/IGSID3`]: () => ({ id: "IGSID3", is_user_follow_business: false }),
+    });
     expect(await graph.followsMe("IGSID1")).toBe(true);
     expect(await graph.followsMe("IGSID2")).toBeNull();
+    expect(await graph.followsMe("IGSID3")).toBe(false);
     expect(calls[0]!.url.searchParams.get("fields")).toBe("is_user_follow_business");
   });
 });

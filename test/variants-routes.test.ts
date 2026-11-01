@@ -1,15 +1,19 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Spawn } from "../src/ai/runner.ts";
+import { median } from "../src/domain/metrics.ts";
+import { DemoSource } from "../src/instagram/demo.ts";
+import { suggestKinds } from "../src/domain/variants.ts";
 import type { Exec } from "../src/media/exec.ts";
 import type { MediaTools } from "../src/media/media.ts";
 import { createApp } from "../src/server/app.ts";
 import { createContext } from "../src/server/context.ts";
+import { reelRows } from "../src/server/variants.ts";
 
 const now = new Date("2026-10-27T12:00:00Z");
 const PROBE = JSON.stringify({ streams: [{ codec_type: "video", width: 1080, height: 1920 }, { codec_type: "audio" }], format: { duration: "20" } });
@@ -28,15 +32,17 @@ const ANSWERS: [string, object][] = [
 
 let clock = now;
 
-function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel: null }, transcript = "[]") {
+afterEach(() => vi.restoreAllMocks());
+
+function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel: null }, transcript = "[]", media: { probe?: string; signals?: string } = {}) {
   clock = now;
   const dir = mkdtempSync(join(tmpdir(), "ig-variants-"));
   const runs: [string, string[]][] = [];
   const asked: { prompt: string; cwd: string }[] = [];
   const exec: Exec = async (bin, args) => {
     runs.push([bin, args]);
-    if (bin === "ffprobe") return { stdout: PROBE, stderr: "" };
-    if (bin === "ffmpeg" && args.includes("-vf") && args[args.indexOf("-vf") + 1]!.includes("signalstats")) return { stdout: SIGNALS, stderr: "" };
+    if (bin === "ffprobe") return { stdout: media.probe ?? PROBE, stderr: "" };
+    if (bin === "ffmpeg" && args.includes("-vf") && args[args.indexOf("-vf") + 1]!.includes("signalstats")) return { stdout: media.signals ?? SIGNALS, stderr: "" };
     if (bin === "ffmpeg") writeFileSync(args.at(-1)!, "video");
     if (bin.endsWith("swiftc")) writeFileSync(args[args.indexOf("-o") + 1]!, "bin");
     if (bin.endsWith("render-text")) writeFileSync(args[0]!, "png");
@@ -72,7 +78,7 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
 }
 
 type Row = { id: number; status: string; file: string | null; note: string; error: string | null; sourceId: string; kind: string };
-const list = async (app: ReturnType<typeof setup>["app"]) => (await request(app).get("/api/variants").expect(200)).body as { variants: Row[]; candidates: { id: string; sourceReady: boolean; suggestions: { kind: string }[]; used: boolean }[]; audio: string[]; tools: { transcribe: boolean }; skipWords: string[] };
+const list = async (app: ReturnType<typeof setup>["app"]) => (await request(app).get("/api/variants").expect(200)).body as { variants: Row[]; candidates: { id: string; multiple: number | null; sourceReady: boolean; suggestions: { kind: string }[]; used: boolean }[]; audio: string[]; tools: { transcribe: boolean }; skipWords: string[] };
 
 describe("variant candidates", () => {
   it("lists mature grid reels with suggestions and whether their video is at hand", async () => {
@@ -91,10 +97,31 @@ describe("variant candidates", () => {
     expect((await list(app)).candidates.find((c) => c.id === "demo-4")?.sourceReady).toBe(true);
   });
 
+  it("measures each reel against the account's median views and normal skip rate", async () => {
+    const { app, ctx } = setup();
+    const real = DemoSource.prototype.postInsights;
+    vi.spyOn(DemoSource.prototype, "postInsights").mockImplementation(async function (this: DemoSource, id: string) {
+      return id === "demo-4" ? {} : real.call(this, id);
+    });
+    const { rows } = await reelRows(ctx);
+    const views = median(rows.flatMap((r) => (r.views === null ? [] : [r.views])))!;
+    const normal = { skipRate: median(rows.flatMap((r) => (r.skipRate === null ? [] : [r.skipRate]))), views };
+    const { candidates } = await list(app);
+    for (const c of candidates) {
+      const row = rows.find((r) => r.id === c.id)!;
+      if (row.views === null) expect(c.multiple).toBeNull();
+      else expect(c.multiple).toBeCloseTo(row.views / views, 10);
+      const kinds = suggestKinds(row, normal, false).map((s) => s.kind);
+      expect(c.suggestions.map((s) => s.kind)).toEqual(kinds.length ? kinds : ["reshare"]);
+    }
+    expect(candidates.find((c) => c.id === "demo-4")?.multiple).toBeNull();
+  });
+
   it("refuses an upload for an id that is not a media id", async () => {
     const { app } = setup();
     await request(app).post("/api/sources/..%2Fx").attach("file", Buffer.from("x"), "x.mp4").expect(400);
     await request(app).post("/api/sources/demo-4").expect(400);
+    await request(app).post("/api/audio").expect(400);
   });
 });
 
@@ -170,8 +197,12 @@ describe("making variants", () => {
     const { app, dir, runs, idle, giveSource } = setup();
     await giveSource("demo-4");
     await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["audio"] }).expect(400);
-    await request(app).post("/api/audio").attach("file", Buffer.from("mp3"), "Summer Song.mp3").expect(200);
+    expect((await list(app)).candidates.some((c) => c.suggestions.some((s) => s.kind === "audio"))).toBe(false);
+    expect((await request(app).post("/api/audio").attach("file", Buffer.from("mp3"), "Summer Song.mp3").expect(200)).body).toEqual({ ok: true, name: "Summer_Song.mp3" });
+    writeFileSync(join(dir, "audio", ".hidden.mp3"), "");
+    writeFileSync(join(dir, "audio", "bad name.mp3"), "");
     expect((await list(app)).audio).toEqual(["Summer_Song.mp3"]);
+    expect((await list(app)).candidates.every((c) => c.suggestions.some((s) => s.kind === "audio"))).toBe(true);
     await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["audio"], audio: "../voice.md" }).expect(400);
     await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["audio"], audio: "Summer_Song.mp3" }).expect(200);
     await idle();
@@ -192,33 +223,45 @@ describe("after a variant is made", () => {
     await giveSource("demo-4");
     const { ids } = (await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["reshare"] }).expect(200)).body;
     await idle();
-    const { scheduledId } = (await request(app).post(`/api/variants/${ids[0]}/queue`).send({ graduation: "SS_PERFORMANCE" }).expect(200)).body;
+    const queued = (await request(app).post(`/api/variants/${ids[0]}/queue`).send({ graduation: "SS_PERFORMANCE" }).expect(200)).body;
+    expect(queued).toEqual({ ok: true, scheduledId: expect.any(Number) });
+    const { scheduledId } = queued;
     const queue = (await request(app).get("/api/trials").expect(200)).body.queue;
     expect(queue).toHaveLength(1);
-    expect(queue[0]).toMatchObject({ id: scheduledId, request: { kind: "reel", trial: "SS_PERFORMANCE", caption: expect.stringContaining("Мой сетап для съёмки дома") } });
+    expect(queue[0]).toMatchObject({ id: scheduledId, request: { kind: "reel", trial: "SS_PERFORMANCE", shareToFeed: false, caption: expect.stringContaining("Мой сетап для съёмки дома") } });
     expect((await list(app)).variants[0]).toMatchObject({ status: "queued" });
     await request(app).post(`/api/variants/${ids[0]}/queue`).send({ graduation: "MANUAL" }).expect(400);
     await request(app).delete(`/api/variants/${ids[0]}`).expect(400);
+    await request(app).post("/api/variants/999/queue").send({ graduation: "MANUAL" }).expect(400);
   });
 
-  it("deletes a variant with its file", async () => {
+  it("deletes a variant with its file, or without it when the file is already gone", async () => {
     const { app, ctx, idle, giveSource } = setup();
     await giveSource("demo-4");
     const { ids } = (await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["pacing"] }).expect(200)).body;
     await idle();
     const file = join(ctx.uploadsDir, (await list(app)).variants[0]!.file!);
-    await request(app).delete(`/api/variants/${ids[0]}`).expect(200);
+    expect((await request(app).delete(`/api/variants/${ids[0]}`).expect(200)).body).toEqual({ ok: true });
     expect(existsSync(file)).toBe(false);
     expect((await list(app)).variants).toEqual([]);
     await request(app).delete(`/api/variants/${ids[0]}`).expect(400);
+    const again = (await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["pacing"] }).expect(200)).body;
+    expect(again).toEqual({ ok: true, ids: [expect.any(Number)] });
+    await idle();
+    rmSync(join(ctx.uploadsDir, (await list(app)).variants[0]!.file!));
+    await request(app).delete(`/api/variants/${again.ids[0]}`).expect(200);
   });
 
   it("picks reels on its own, skipping skip words, used reels and reels without video", async () => {
     const { app, idle, giveSource } = setup();
-    await request(app).put("/api/variants/settings").send({ skipWords: ["сетап"] }).expect(200);
+    await request(app).put("/api/variants/settings").send({ skipWords: [" "] }).expect(400);
+    await request(app).post("/api/variants/auto").send({ count: 0 }).expect(400);
+    expect((await request(app).put("/api/variants/settings").send({ skipWords: ["сетап"] }).expect(200)).body).toEqual({ ok: true });
     expect((await list(app)).skipWords).toEqual(["сетап"]);
-    for (const id of ["demo-4", "demo-5", "demo-8"]) await giveSource(id);
+    for (const id of ["demo-4", "demo-5", "demo-8"]) expect((await giveSource(id)).body).toEqual({ ok: true });
+    const fresh = (await list(app)).candidates.filter((c) => !c.used);
     const first = (await request(app).post("/api/variants/auto").send({ count: 5 }).expect(200)).body;
+    expect(first).toEqual({ ok: true, ids: expect.any(Array), skipped: fresh.filter((c) => !c.sourceReady).length });
     await idle();
     const sources = new Set((await list(app)).variants.map((v) => v.sourceId));
     expect([...sources].sort()).toEqual(["demo-5", "demo-8"]);
@@ -234,13 +277,16 @@ describe("Reels AI", () => {
   };
 
   it("has Claude look at frames of the best, middle and worst reels, then compare them", async () => {
-    const { app, dir, asked } = setup();
+    const { app, ctx, dir, asked } = setup();
     giveAll(dir);
-    await request(app).post("/api/analytics/reels-ai/run").expect(202);
+    expect((await request(app).post("/api/analytics/reels-ai/run").expect(202)).body).toEqual({ ok: true });
     await request(app).post("/api/analytics/reels-ai/run").expect(400);
     await (app.locals.reelsAi as { idle(): Promise<void> }).idle();
     const body = (await request(app).get("/api/analytics/reels-ai").expect(200)).body;
-    expect(body.running).toBe(false);
+    expect(body).toMatchObject({ running: false, done: 10, total: 10 });
+    const { rows } = await reelRows(ctx);
+    const top = body.picks[0].row as { views: number };
+    expect(asked[0]!.prompt).toContain(`${top.views} просмотров, ×${(top.views / median(rows.flatMap((r) => (r.views === null ? [] : [r.views])))!).toFixed(1)} от медианы аккаунта`);
     expect(body.picks.map((p: { group: string }) => p.group)).toEqual(["top", "top", "top", "middle", "middle", "middle", "bottom", "bottom", "bottom"]);
     expect(body.picks.every((p: { analysis: { hookScore: number } | null }) => p.analysis?.hookScore === 7)).toBe(true);
     expect(body.summary).toEqual({ working: ["вид сверху"], notWorking: ["долгое начало"], next: ["снимать кратеры"] });
@@ -271,7 +317,29 @@ describe("Reels AI", () => {
     await (app.locals.reelsAi as { idle(): Promise<void> }).idle();
     const body = (await request(app).get("/api/analytics/reels-ai").expect(200)).body;
     expect(body.picks.every((p: { analysis: unknown }) => p.analysis === null)).toBe(true);
-    expect(body.errors[0]).toContain("нет видео");
+    expect(body.errors).toHaveLength(9);
+    expect(body.errors.map((e: string) => /^«(.+)»: нет видео и обложки/.exec(e)?.[1])).toEqual(body.picks.map((p: { row: { caption: string } }) => p.row.caption.split("\n")[0]));
     expect(body.summary).toBeNull();
+  });
+
+  const measured = async (setupArgs: Parameters<typeof setup>) => {
+    const { app, dir, asked } = setup(...setupArgs);
+    giveAll(dir);
+    await request(app).post("/api/analytics/reels-ai/run").expect(202);
+    await (app.locals.reelsAi as { idle(): Promise<void> }).idle();
+    return /Измерено: [^\n]+/.exec(asked[0]!.prompt)![0];
+  };
+  const whisper = { whisperPython: "/venv/python", whisperModel: "/m.bin" };
+
+  it("tells Claude whether the reel has speech: none without a sound track or words, yes with words", async () => {
+    const silent = JSON.stringify({ streams: [{ codec_type: "video", width: 1080, height: 1920 }], format: { duration: "20" } });
+    expect(await measured([whisper, '[{"start": 0, "end": 1, "text": "Привет"}]', { probe: silent }])).toContain("речи нет");
+    expect(await measured([whisper, "[]"])).toContain("речи нет");
+    expect(await measured([whisper, '[{"start": 0, "end": 1, "text": "Привет"}]'])).toContain("есть речь");
+  });
+
+  it("counts the cuts after the first frame only", async () => {
+    const signals = [0, 0.5, 10].map((t, i) => `frame:${i} pts:${i} pts_time:${t}\nlavfi.signalstats.YAVG=60\nlavfi.signalstats.SATAVG=9\nlavfi.signalstats.YDIF=1\nlavfi.scd.time=${t}`).join("\n");
+    expect(await measured([undefined, undefined, { signals }])).toContain("Измерено: 3 плана, средний 6.7 с, самый длинный 10 с, первая склейка на 0.5 с");
   });
 });

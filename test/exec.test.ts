@@ -14,6 +14,11 @@ describe("exec", () => {
     await expect(exec("/bin/sh", ["-c", "exit 2"], { codes: [0, 1] })).rejects.toThrow("sh: код 2");
   });
 
+  it("fails when the tool is killed, even when exit code 0 is accepted", async () => {
+    await expect(exec("/bin/sh", ["-c", "kill -9 $$"])).rejects.toThrow();
+    await expect(exec("/bin/sh", ["-c", "kill -9 $$"], { codes: [0, 1] })).rejects.toThrow();
+  });
+
   it("fails in words when the tool is missing", async () => {
     await expect(exec("/no/such/tool", [])).rejects.toThrow("tool: spawn /no/such/tool ENOENT");
   });

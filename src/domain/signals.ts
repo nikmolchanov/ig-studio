@@ -62,7 +62,7 @@ const MIN_GAP = 2;
 const mean = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 
 /** How promising three seconds from `start` look: colour and motion, each against the reel's own peak. */
-function windowScore(signals: FrameSignal[], start: number, peak: { motion: number; saturation: number }): number {
+export function windowScore(signals: FrameSignal[], start: number, peak: { motion: number; saturation: number }): number {
   const frames = signals.filter((s) => s.t >= start && s.t < start + HOOK_SECONDS);
   return mean(frames.map((f) => f.saturation)) / peak.saturation + mean(frames.map((f) => f.motion)) / peak.motion;
 }

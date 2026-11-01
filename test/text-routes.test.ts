@@ -34,6 +34,7 @@ describe("text tools without Claude", () => {
   it("reviews a caption with search terms", async () => {
     const { body } = await request(app).post("/api/text/caption").send({ caption: "Salina in one minute.", keywords: ["salina"] }).expect(200);
     expect(body.checks.find((c: { name: string }) => c.name === "SEARCH TERMS").status).toBe("PASS");
+    await request(app).post("/api/text/caption").send({ caption: "Salina in one minute.", keywords: [" "] }).expect(400);
   });
 
   it("times a script against a target length", async () => {

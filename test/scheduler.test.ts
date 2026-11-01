@@ -94,6 +94,13 @@ describe("Scheduler", () => {
     expect(scheduler.get(b)!.state.status).toBe("published");
   });
 
+  it("moves only a post that is still scheduled", () => {
+    const { store } = setup();
+    const id = store.insertScheduled(image, t("2026-01-01T10:00:00Z"));
+    expect(store.reschedule(id, t("2026-01-02T10:00:00Z"))).toBe(true);
+    expect(store.reschedule(id + 1, t("2026-01-02T10:00:00Z"))).toBe(false);
+  });
+
   it("lists posts by due time", () => {
     const { scheduler } = setup();
     const late = scheduler.schedule(image, t("2026-10-29T10:00:00Z"));
