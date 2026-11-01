@@ -46,9 +46,43 @@ describe("hashtagRows", () => {
     expect(hashtagRows(tied).map((r) => r.tag)).toEqual(["two", "one", "none"]);
   });
 
+  it("puts a reliable tag above a rare one with a bigger lift, and a tag without a lift below a zero one", () => {
+    const rows = [
+      ranked("a", "#often", 1), ranked("b", "#often", 1), ranked("c", "#often", 1),
+      ranked("d", "#once", 4),
+      ranked("e", "#blank", null),
+      ranked("f", "#zero", 0),
+    ];
+    expect(hashtagRows(rows).map((r) => r.tag)).toEqual(["often", "once", "zero", "blank"]);
+  });
+
+  it("orders reliable tags by lift above a rare one, whatever order they came in", () => {
+    const rows = [
+      ranked("r", "#rare", 8),
+      ranked("l1", "#low", 0.5), ranked("l2", "#low", 0.5), ranked("l3", "#low", 0.5),
+      ranked("h1", "#high", 2), ranked("h2", "#high", 2), ranked("h3", "#high", 2),
+    ];
+    expect(hashtagRows(rows).map((r) => r.tag)).toEqual(["high", "low", "rare"]);
+  });
+
+  it("counts shares alone or saves alone towards the rate", () => {
+    const [shares] = hashtagRows([ranked("a", "#s", 1, { reach: 100, shares: 5 })]);
+    expect(shares!.saveShareRate).toBeCloseTo(0.05);
+    const [saves] = hashtagRows([ranked("a", "#v", 1, { reach: 100, saved: 3 })]);
+    expect(saves!.saveShareRate).toBeCloseTo(0.03);
+  });
+
   it("has no lift without other posts to compare with", () => {
     expect(hashtagRows([ranked("a", "#solo", 2)])[0]).toMatchObject({ without: null, lift: null });
     expect(hashtagRows([])).toEqual([]);
+  });
+});
+
+describe("tagCountBands edges", () => {
+  it("puts 1 and 5 tags in 1–5, 6 and 10 in 6–10, 11 in 11+", () => {
+    const tags = (n: number) => Array.from({ length: n }, (_, i) => `#t${i}`).join(" ");
+    const rows = [1, 5, 6, 10, 11].map((n) => ranked(`p${n}`, tags(n), n));
+    expect(tagCountBands(rows).map((b) => [b.band, b.posts])).toEqual([["0", 0], ["1–5", 2], ["6–10", 2], ["11+", 1]]);
   });
 });
 

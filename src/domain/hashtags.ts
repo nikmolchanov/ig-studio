@@ -53,8 +53,11 @@ function tagRow(tag: string, withTag: RankedPost[], rows: RankedPost[]): Hashtag
   };
 }
 
-/** Reliable tags first, then by lift (none last), then by how many posts carried them. */
-const byStrength = (a: HashtagRow, b: HashtagRow) => Number(b.reliable) - Number(a.reliable) || (b.lift ?? -1) - (a.lift ?? -1) || b.posts - a.posts;
+/** A tag without a lift sorts below one whose lift is zero. */
+const liftOf = (r: HashtagRow) => r.lift ?? -1;
+
+/** Reliable tags first, then by lift, then by how many posts carried them. */
+const byStrength = (a: HashtagRow, b: HashtagRow) => Number(b.reliable) - Number(a.reliable) || liftOf(b) - liftOf(a) || b.posts - a.posts;
 
 /** Every tag of the posts with its numbers, reliable tags first, the strongest lift first. */
 export function hashtagRows(rows: RankedPost[]): HashtagRow[] {

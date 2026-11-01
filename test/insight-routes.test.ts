@@ -49,10 +49,12 @@ describe("ROI tab and the ledger", () => {
 
   it("takes a currency, deletes an entry and refuses what it cannot read", async () => {
     const { app, ctx } = setup();
-    const { id } = (await request(app).post("/api/ledger").send({ date: "2026-10-10", kind: "expense", category: "Техника", amount: 10 }).expect(200)).body;
-    await request(app).put("/api/ledger/currency").send({ currency: "zł" }).expect(200);
+    const added = (await request(app).post("/api/ledger").send({ date: "2026-10-10", kind: "expense", category: "Техника", amount: 10 }).expect(200)).body;
+    expect(added).toEqual({ ok: true, id: expect.any(Number) });
+    const { id } = added;
+    expect((await request(app).put("/api/ledger/currency").send({ currency: "zł" }).expect(200)).body).toEqual({ ok: true });
     expect((await request(app).get("/api/analytics/roi").expect(200)).body.currency).toBe("zł");
-    await request(app).delete(`/api/ledger/${id}`).expect(200);
+    expect((await request(app).delete(`/api/ledger/${id}`).expect(200)).body).toEqual({ ok: true });
     await request(app).delete(`/api/ledger/${id}`).expect(400);
     expect(ctx.store.ledger()).toEqual([]);
     await request(app).post("/api/ledger").send({ date: "10.10.2026", kind: "expense", category: "Техника", amount: 10 }).expect(400);
@@ -103,7 +105,9 @@ describe("one inbox", () => {
     const anna = body.items.find((i: { author: string; kind: string }) => i.kind === "dm" && i.author === "anna.creates");
     expect(anna).toMatchObject({ answered: false, userId: "demo-user-anna.creates" });
     expect(body.items.find((i: { author: string; kind: string }) => i.author === "max_films" && i.kind === "dm").replyUntil).toBeNull();
-    expect((await request(app).get("/api/comments/recent").expect(200)).body.length).toBeGreaterThan(0);
+    const recent = (await request(app).get("/api/comments/recent").expect(200)).body.map((c: { comment: { postedAt: string } }) => c.comment.postedAt);
+    expect(recent.length).toBeGreaterThan(1);
+    expect(recent).toEqual([...recent].sort().reverse());
   });
 
   it("says why Direct is missing, and keeps the comments", async () => {
@@ -114,6 +118,9 @@ describe("one inbox", () => {
     expect(body.items.every((i: { kind: string }) => i.kind === "comment")).toBe(true);
     vi.spyOn(DemoSource.prototype, "conversations").mockRejectedValue(new Error("network down"));
     expect((await request(app).get("/api/inbox").expect(200)).body.directError).toBe("network down");
+    // Another refusal from Instagram is shown as it came.
+    vi.spyOn(DemoSource.prototype, "conversations").mockRejectedValue(new InstagramError("Too many calls", 4));
+    expect((await request(app).get("/api/inbox").expect(200)).body.directError).toBe("Too many calls");
   });
 
   it("answers in Direct only when asked, with text", async () => {
@@ -121,7 +128,7 @@ describe("one inbox", () => {
     const sent = vi.spyOn(DemoSource.prototype, "sendMessage");
     await request(app).post("/api/inbox/dm/demo-user-anna.creates").send({ text: "  " }).expect(400);
     expect(sent).not.toHaveBeenCalled();
-    await request(app).post("/api/inbox/dm/demo-user-anna.creates").send({ text: "Подходит!" }).expect(200);
+    expect((await request(app).post("/api/inbox/dm/demo-user-anna.creates").send({ text: "Подходит!" }).expect(200)).body).toEqual({ ok: true });
     expect(sent).toHaveBeenCalledWith("demo-user-anna.creates", "Подходит!");
   });
 });

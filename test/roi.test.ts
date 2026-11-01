@@ -25,6 +25,10 @@ describe("roi", () => {
     ]);
   });
 
+  it("counts an entry on the period's last day", () => {
+    expect(roi([entry(1, "2026-10-31", "expense", "Техника", 10)], "2026-10-01", "2026-10-31", { views: null, reach: null, visits: null, follows: null }).spend).toBe(10);
+  });
+
   it("adds up entries of one category", () => {
     const r = roi([...ledger, entry(7, "2026-10-15", "expense", "Поездки и съёмка", 100)], "2026-10-01", "2026-10-31", { views: null, reach: null, visits: null, follows: null });
     expect(r.byCategory.find((c) => c.category === "Поездки и съёмка")!.amount).toBe(400);

@@ -30,6 +30,9 @@ describe("collab partners", () => {
       ["aeolian_drone", "idea", ""],
     ]);
     expect(list[0].updatedAt).toBe(now.toISOString());
+    // A note can be cleared.
+    await request(app).put(`/api/collabs/${id}`).send({ note: "" }).expect(200);
+    expect((await request(app).get("/api/collabs").expect(200)).body[0].note).toBe("");
   });
 
   it("does not take a name twice, whatever its case, nor a name Instagram would not take", async () => {

@@ -271,8 +271,9 @@ describe("GET /api/analytics/profile", () => {
     const me = await ctx.source().profile();
     ctx.store.recordProfile(me, new Date(now.getTime() - DAY_MS));
     vi.spyOn(DemoSource.prototype, "accountSum").mockResolvedValue(0);
+    vi.spyOn(DemoSource.prototype, "accountTotal").mockResolvedValue({});
     const { body } = await request(app).get("/api/analytics/profile").expect(200);
-    expect(body.versions[0]).toMatchObject({ days: 1, visits: 0, follows: expect.any(Number) });
+    expect(body.versions[0]).toMatchObject({ days: 1, visits: 0, follows: 0 });
   });
 
   it("takes at most 30 days, the most Instagram totals at once", async () => {

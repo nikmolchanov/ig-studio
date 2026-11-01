@@ -47,6 +47,9 @@ describe("rank", () => {
     expect(rank(rows[2]!, rows)).toEqual({ place: 4, of: 4 });
     expect(rank(rows[5]!, rows)).toEqual({ place: 2, of: 2 });
     expect(rank(row("blind", {}), rows)).toBeNull();
+    // Posts without views do not count as ahead of one with none yet.
+    const zero = [row("z", { views: 0 }), row("n1", {}), row("n2", {})];
+    expect(rank(zero[0]!, zero)).toEqual({ place: 1, of: 3 });
   });
 });
 

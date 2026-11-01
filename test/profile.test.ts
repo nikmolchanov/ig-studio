@@ -131,11 +131,14 @@ describe("profile versions in the store", () => {
     expect(store.recordProfile({ ...v1, biography: "Drone travel | Europe" }, new Date("2026-11-02T10:00:00Z"))).toBe(true);
     expect(store.recordProfile({ ...v1, biography: "Drone travel | Europe", website: null }, new Date("2026-11-03T10:00:00Z"))).toBe(true);
     expect(store.recordProfile({ ...v1, name: "Nikita", biography: "Drone travel | Europe", website: null }, new Date("2026-11-04T10:00:00Z"))).toBe(true);
+    // Going back to the first version is a change too.
+    expect(store.recordProfile(v1, new Date("2026-11-05T10:00:00Z"))).toBe(true);
     expect(store.profileVersions().map((v) => [v.biography, v.website, v.name, v.since.toISOString()])).toEqual([
       ["Drone travel", "https://youtube.com/@a", "Nikita | Drone Travel", "2026-11-01T10:00:00.000Z"],
       ["Drone travel | Europe", "https://youtube.com/@a", "Nikita | Drone Travel", "2026-11-02T10:00:00.000Z"],
       ["Drone travel | Europe", null, "Nikita | Drone Travel", "2026-11-03T10:00:00.000Z"],
       ["Drone travel | Europe", null, "Nikita", "2026-11-04T10:00:00.000Z"],
+      ["Drone travel", "https://youtube.com/@a", "Nikita | Drone Travel", "2026-11-05T10:00:00.000Z"],
     ]);
   });
 });

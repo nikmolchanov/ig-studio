@@ -26,6 +26,17 @@ describe("inboxItems", () => {
     expect(items[1]).toMatchObject({ author: "anna", text: "c1 text", post: { id: "p1", permalink: "https://instagram.com/reel/p1" }, hidden: false });
   });
 
+  it("puts a conversation's messages in time order, however they come", () => {
+    const [item] = inboxItems([], [thread("t", [["второе", 3, false], ["четвёртое", 1, false], ["первое", 4, false], ["третье", 2, true]])], "me", now);
+    expect((item as { messages: { text: string }[] }).messages.map((m) => m.text)).toEqual(["первое", "второе", "третье", "четвёртое"]);
+    // The window runs from the person's last message, an hour ago.
+    expect(item).toMatchObject({ replyUntil: new Date("2026-11-02T11:00:00Z") });
+  });
+
+  it("closes the window exactly 24 hours after the person's last message", () => {
+    expect(inboxItems([], [thread("t", [["привет", 24, false]])], "me", now)[0]).toMatchObject({ replyUntil: null });
+  });
+
   it("knows when Instagram no longer lets the account answer in Direct", () => {
     const [stale] = inboxItems([], [thread("t", [["привет", 25, false]])], "me", now);
     expect(stale).toMatchObject({ replyUntil: null, answered: false });
