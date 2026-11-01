@@ -89,16 +89,30 @@ async function hookStep(ctx: Context, job: Job): Promise<Step> {
   return { extra: { hookStart: choice.start }, note: `Начало с ${choice.start} с: ${choice.reason}` };
 }
 
+/** Reels whose picture is a 16:9 frame turned 90° clockwise (the viewer turns the phone); set per reel by the user. */
+function rotatedSources(ctx: Context): Set<string> {
+  return new Set(z.array(z.string()).catch([]).parse(JSON.parse(ctx.store.getSetting("rotatedSources") ?? "[]")));
+}
+
+function setRotated(ctx: Context, id: string, rotated: boolean): void {
+  const ids = rotatedSources(ctx);
+  if (rotated) ids.add(id);
+  else ids.delete(id);
+  ctx.store.setSetting("rotatedSources", JSON.stringify([...ids]));
+}
+
 async function subtitleStep(ctx: Context, { variant, src, info, dir }: Job): Promise<Step> {
   const speech = info.hasAudio ? await ctx.media.transcribe(src, dir) : null;
   const plan = subtitlePlan(speech, variant.sourceCaption, info.duration, { canTranscribe: ctx.media.canTranscribe, hasAudio: info.hasAudio });
+  const rotated = rotatedSources(ctx).has(variant.sourceId);
   const texts: TextImage[] = [];
   for (const [i, e] of plan.events.entries()) {
     const file = join(dir, `t${i}.png`);
-    await ctx.media.textImage(e.text, e.style, file, info.width);
+    // On a turned picture a line runs along the frame's height, so the image is as wide as that.
+    await ctx.media.textImage(e.text, e.style, file, rotated ? info.height : info.width);
     texts.push({ file, start: e.start, end: e.end, style: e.style });
   }
-  return { extra: { texts }, note: plan.note };
+  return { extra: { texts, rotated }, note: rotated ? `${plan.note}, текст повёрнут вместе с картинкой` : plan.note };
 }
 
 const STEPS: Record<Variant["kind"], (ctx: Context, job: Job) => Promise<Step>> = {
@@ -158,6 +172,8 @@ const createSchema = z.object({
   sourceId: z.string().regex(SAFE_NAME),
   kinds: z.array(z.enum(VARIANT_KINDS)).min(1),
   audio: z.string().optional(),
+  /** The picture is a 16:9 frame turned 90° clockwise; remembered for the reel. */
+  rotated: z.boolean().optional(),
 });
 
 function skipWords(ctx: Context): string[] {
@@ -175,6 +191,7 @@ async function candidates(ctx: Context) {
   const mature = rows.filter((r) => r.views !== null);
   const normal = { skipRate: median(rows.flatMap((r) => (r.skipRate === null ? [] : [r.skipRate]))), views: median(mature.map((r) => r.views!)) };
   const used = ctx.store.variantSources();
+  const turned = rotatedSources(ctx);
   const hasAudio = audioLibrary(ctx).length > 0;
   const picked = pickCandidates(
     rows.map((r) => ({ id: r.id, caption: r.caption, postedAt: r.postedAt, multiple: r.views !== null && normal.views ? r.views / normal.views : null, trial: false })),
@@ -194,6 +211,7 @@ async function candidates(ctx: Context) {
       avgWatchMs: r.avgWatchMs,
       sourceReady: hasSource(ctx, post),
       used: used.has(c.id),
+      rotated: turned.has(c.id),
       suggestions: suggestions.length ? suggestions : [{ kind: "reshare" as const, reason: "Повторный показ на новом фоне." }],
     };
   });
@@ -254,6 +272,7 @@ export function registerVariantRoutes(app: express.Express, ctx: Context, upload
     if (audio !== null && !audioLibrary(ctx).includes(audio)) throw new BadRequest("Выберите трек из библиотеки");
     const post = (await ctx.source().posts(POSTS)).find((p) => p.id === body.sourceId);
     if (!post) throw new BadRequest("Нет такого рилса");
+    if (body.rotated !== undefined) setRotated(ctx, post.id, body.rotated);
     res.json({ ok: true, ids: create(ctx, worker, post, body.kinds, audio) });
   });
 

@@ -1683,7 +1683,7 @@ const VARIANT_HINTS = {
   hook: "Перемонтируем начало: самый сильный момент ставим в первые 3 секунды. Момент выбирает Claude по кадрам.",
   pacing: "Ускорим ролик на 15%, чтобы до конца досматривали чаще.",
   audio: "Подложим трек из вашей библиотеки вместо исходного звука.",
-  subtitle: "Субтитры по речи; если речи нет — первая фраза подписи на экране в первые 3 секунды.",
+  subtitle: "Субтитры по речи; если речи нет — первая фраза подписи на экране в первые 3 секунды. На повёрнутой картинке текст поворачивается вместе с ней.",
   reshare: "Тот же ролик, уменьшенный на размытом фоне: Instagram не примет его за дубликат.",
 };
 const VARIANT_STATUS = { pending: ["Ждёт обработки", ""], rendering: ["Делается…", ""], ready: ["Готов", "good"], failed: ["Не получилось", "bad"], queued: ["В очереди публикации", "good"] };
@@ -1752,12 +1752,14 @@ function candidateRow(c, data, refresh) {
     return [kind, input, h("label", { class: "inline small", title: reason ? `Подходит: ${reason}` : VARIANT_HINTS[kind] }, input, VARIANT_LABELS[kind], reason ? " ★" : "")];
   });
   const track = data.audio.length ? h("select", { style: "width:auto" }, data.audio.map((a) => h("option", { value: a }, a))) : null;
+  const turned = h("input", { type: "checkbox", checked: c.rotated });
+  const turnedLabel = h("label", { class: "inline small muted", title: "Горизонтальное видео, повёрнутое на 90° по часовой: текст на экране повернём так же, чтобы он читался при повёрнутом телефоне." }, turned, "картинка повёрнута на 90°");
   const make = async (e) => {
     const kinds = boxes.filter(([, input]) => input.checked).map(([kind]) => kind);
     if (!kinds.length) return alert("Отметьте хотя бы один вариант");
     const done = busy(e.target, "…");
     try {
-      await api("/api/variants", { method: "POST", body: { sourceId: c.id, kinds, ...(kinds.includes("audio") ? { audio: track?.value } : {}) } });
+      await api("/api/variants", { method: "POST", body: { sourceId: c.id, kinds, rotated: turned.checked, ...(kinds.includes("audio") ? { audio: track?.value } : {}) } });
       await refresh();
     } catch (err) {
       alert(err.message);
@@ -1766,7 +1768,7 @@ function candidateRow(c, data, refresh) {
   };
   return h("tr", {},
     h("td", { class: "post-cell" }, postLink({ ...c, permalink: c.permalink }), h("div", { class: "muted small" }, `${shortDate(c.postedAt)} · ${num(c.views)} просм. · ${c.multiple == null ? "—" : `${c.multiple.toFixed(1)}×`} · skip ${pct0(c.skipRate)}`, c.used ? h("span", { class: "tag", style: "margin-left:6px" }, "есть варианты") : null)),
-    h("td", {}, h("div", { class: "kinds" }, boxes.map(([, , label]) => label)), track),
+    h("td", {}, h("div", { class: "kinds" }, boxes.map(([, , label]) => label)), track, turnedLabel),
     h("td", {}, c.sourceReady ? h("button", { class: "primary", onclick: make }, "Сделать") : h("div", { class: "stack-sm" }, h("div", { class: "muted small" }, "Instagram не отдаёт видео"), uploadInput("Загрузить исходник", "video/*", `/api/sources/${c.id}`, refresh))),
   );
 }

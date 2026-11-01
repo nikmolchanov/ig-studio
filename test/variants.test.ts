@@ -165,6 +165,25 @@ describe("renderPlan", () => {
     expect(() => renderPlan({ kind: "subtitle", input: "in.mp4", out, info: tall, texts: [] })).toThrow("текста");
   });
 
+  it("turns the text clockwise with a picture that was turned clockwise, keeping its place on the picture", () => {
+    const texts = [
+      { file: "t0.png", start: 0, end: 1.5, style: "caption" as const },
+      { file: "t1.png", start: 2, end: 4, style: "title" as const },
+    ];
+    expect(renderPlan({ kind: "subtitle", input: "in.mp4", out, info: tall, texts, rotated: true })).toEqual([
+      "-y", "-i", "in.mp4", "-i", "t0.png", "-i", "t1.png",
+      "-filter_complex",
+      [
+        "[1:v]transpose=1[r1]",
+        "[0:v][r1]overlay=W*0.28-w/2:(H-h)/2:enable='between(t,0,1.5)'[v1]",
+        "[2:v]transpose=1[r2]",
+        "[v1][r2]overlay=W*0.8-w/2:(H-h)/2:enable='between(t,2,4)'[v2]",
+      ].join(";"),
+      "-map", "[v2]", "-map", "0:a?", ...encode, "-c:a", "copy", out,
+    ]);
+    expect(renderPlan({ kind: "subtitle", input: "in.mp4", out, info: tall, texts, rotated: false }).join(" ")).not.toContain("transpose");
+  });
+
   it("shrinks the reel onto a blurred copy of itself on a 9:16 canvas", () => {
     expect(renderPlan({ kind: "reshare", input: "in.mp4", out, info: wide })).toEqual([
       "-y", "-i", "in.mp4",

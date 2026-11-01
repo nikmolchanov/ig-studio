@@ -142,6 +142,8 @@ export interface RenderInput {
   audio?: string;
   /** subtitle: the rendered text images. */
   texts?: TextImage[];
+  /** subtitle: the picture is a 16:9 frame turned 90° clockwise, so the text turns with it. */
+  rotated?: boolean;
 }
 
 function hookArgs({ input, out, info, hookStart }: RenderInput): string[] {
@@ -168,11 +170,19 @@ function audioArgs({ input, out, info, audio }: RenderInput): string[] {
 
 /** Where a text sits: speech near the bottom third, a title near the top. */
 const TEXT_Y: Record<TextStyle, string> = { caption: "H*0.72-h/2", title: "H*0.2-h/2" };
+/** The same places on a picture turned 90° clockwise, whose top is the frame's right edge. */
+const TURNED_X: Record<TextStyle, string> = { caption: "W*0.28-w/2", title: "W*0.8-w/2" };
 
-function subtitleArgs({ input, out, texts = [] }: RenderInput): string[] {
+function subtitleArgs({ input, out, texts = [], rotated = false }: RenderInput): string[] {
   if (!texts.length) throw new Error("Нет текста для субтитров");
+  const place = (t: TextImage) => (rotated ? `${TURNED_X[t.style]}:(H-h)/2` : `(W-w)/2:${TEXT_Y[t.style]}`);
   const graph = texts
-    .map((t, i) => `[${i === 0 ? "0:v" : `v${i}`}][${i + 1}:v]overlay=(W-w)/2:${TEXT_Y[t.style]}:enable='between(t,${t.start},${t.end})'[v${i + 1}]`)
+    .flatMap((t, i) => {
+      const [src, img, dst] = [i === 0 ? "0:v" : `v${i}`, `${i + 1}:v`, `v${i + 1}`];
+      // A turned picture gets its text turned the same way (transpose=1 is 90° clockwise).
+      const turned = rotated ? [`[${img}]transpose=1[r${i + 1}]`] : [];
+      return [...turned, `[${src}][${rotated ? `r${i + 1}` : img}]overlay=${place(t)}:enable='between(t,${t.start},${t.end})'[${dst}]`];
+    })
     .join(";");
   const images = texts.flatMap((t) => ["-i", t.file]);
   return ["-y", "-i", input, ...images, "-filter_complex", graph, "-map", `[v${texts.length}]`, "-map", "0:a?", ...ENCODE, "-c:a", "copy", out];

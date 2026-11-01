@@ -78,7 +78,7 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
 }
 
 type Row = { id: number; status: string; file: string | null; note: string; error: string | null; sourceId: string; kind: string };
-const list = async (app: ReturnType<typeof setup>["app"]) => (await request(app).get("/api/variants").expect(200)).body as { variants: Row[]; candidates: { id: string; multiple: number | null; sourceReady: boolean; suggestions: { kind: string }[]; used: boolean }[]; audio: string[]; tools: { transcribe: boolean }; skipWords: string[] };
+const list = async (app: ReturnType<typeof setup>["app"]) => (await request(app).get("/api/variants").expect(200)).body as { variants: Row[]; candidates: { id: string; multiple: number | null; sourceReady: boolean; suggestions: { kind: string }[]; used: boolean; rotated: boolean }[]; audio: string[]; tools: { transcribe: boolean }; skipWords: string[] };
 
 describe("variant candidates", () => {
   it("lists mature grid reels with suggestions and whether their video is at hand", async () => {
@@ -180,6 +180,27 @@ describe("making variants", () => {
     const text = runs.find(([bin]) => bin.endsWith("render-text"))!;
     expect(text[1].slice(1)).toEqual(["1080", "78", "title", "Мой сетап для съёмки дома"]);
     // ffprobe in this test reports 1080 wide; a 720-wide reel gets a 720-wide text image (see media.test.ts).
+  });
+
+  it("turns the on-screen text with a picture turned clockwise, and remembers that for the reel", async () => {
+    const { app, runs, idle, giveSource } = setup();
+    await giveSource("demo-4");
+    expect((await list(app)).candidates.find((c) => c.id === "demo-4")!.rotated).toBe(false);
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["subtitle"], rotated: true }).expect(200);
+    await idle();
+    expect((await list(app)).variants[0]).toMatchObject({ status: "ready", note: "Распознавание речи не установлено — на экран вынесен текст-хук из подписи, текст повёрнут вместе с картинкой" });
+    // The line runs along the frame's height (1920 in this test's probe), and the image is turned 90° clockwise.
+    expect(runs.find(([bin]) => bin.endsWith("render-text"))![1].slice(1, 3)).toEqual(["1920", "139"]);
+    const render = runs.filter(([bin, args]) => bin === "ffmpeg" && args.includes("-filter_complex")).at(-1)![1];
+    expect(render[render.indexOf("-filter_complex") + 1]).toContain("[1:v]transpose=1[r1];[0:v][r1]overlay=W*0.8-w/2:(H-h)/2");
+    expect((await list(app)).candidates.find((c) => c.id === "demo-4")!.rotated).toBe(true);
+    // Without the flag the choice stays; false clears it.
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["pacing"] }).expect(200);
+    expect((await list(app)).candidates.find((c) => c.id === "demo-4")!.rotated).toBe(true);
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["subtitle"], rotated: false }).expect(200);
+    await idle();
+    expect((await list(app)).candidates.find((c) => c.id === "demo-4")!.rotated).toBe(false);
+    expect((await list(app)).variants[0]!.note).toBe("Распознавание речи не установлено — на экран вынесен текст-хук из подписи");
   });
 
   it("subtitles the speech when whisper is installed", async () => {
