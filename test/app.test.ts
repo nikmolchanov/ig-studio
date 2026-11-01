@@ -110,7 +110,7 @@ describe("live account errors", () => {
 });
 
 describe("account data", () => {
-  it("returns an overview with ranked posts and best times, and records today's follower count", async () => {
+  it("returns an overview with ranked posts and best times, and keeps the demo's followers out of the history", async () => {
     const { app, ctx } = setup();
     const res = await request(app).get("/api/overview").expect(200);
     expect(res.body.profile.username).toBe("demo.creator");
@@ -119,7 +119,20 @@ describe("account data", () => {
     expect(res.body.topPosts).toHaveLength(6);
     expect(res.body.bestTimes).toHaveLength(8);
     expect(res.body.followersDaily).toHaveLength(30);
-    expect(ctx.store.followerHistory()).toEqual([{ date: "2026-10-27", value: 12480 }]);
+    expect(ctx.store.followerHistory()).toEqual([]);
+  });
+
+  it("records today's follower count of a live account", async () => {
+    const answers: Record<string, unknown> = {
+      "/v23.0/me": { user_id: "1784", username: "nikita", name: "Nikita", account_type: "MEDIA_CREATOR", followers_count: 3322, follows_count: 186, media_count: 331 },
+      "/v23.0/me/media": { data: [] },
+      "/v23.0/me/insights": { data: [] },
+    };
+    const live = (async (input: string | URL) => new Response(JSON.stringify(answers[new URL(String(input)).pathname] ?? {}))) as typeof fetch;
+    const { app, ctx } = setup(live);
+    ctx.store.setSetting("token", "TOKEN");
+    await request(app).get("/api/overview").expect(200);
+    expect(ctx.store.followerHistory()).toEqual([{ date: "2026-10-27", value: 3322 }]);
   });
 
   it("lists posts newest first with their insights", async () => {
@@ -208,6 +221,31 @@ describe("publishing", () => {
       .send({ request: { kind: "reel", videoFile: "../../etc/passwd", caption: "", shareToFeed: true } })
       .expect(400);
     await request(app).post("/api/publish").send({ request: { kind: "image" } }).expect(400);
+  });
+});
+
+describe("cover and co-authors", () => {
+  it("keeps a reel's cover frame and co-authors in the queue", async () => {
+    const { app } = setup();
+    const up = await request(app).post("/api/uploads").attach("file", Buffer.from("fake"), "clip.mp4").expect(200);
+    const res = await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "reel", videoFile: up.body.name, caption: "", shareToFeed: true, coverMs: 1500, collaborators: ["visit.salina"] }, dueAt: "2026-11-01T10:00:00Z" })
+      .expect(200);
+    expect(res.body.request).toMatchObject({ coverMs: 1500, collaborators: ["visit.salina"] });
+    expect((await request(app).get("/api/schedule")).body[0].request).toMatchObject({ coverMs: 1500, collaborators: ["visit.salina"] });
+  });
+
+  it("refuses more than three co-authors, a name Instagram would not take, and co-authors on a trial reel", async () => {
+    const { app } = setup();
+    const up = await request(app).post("/api/uploads").attach("file", Buffer.from("fake"), "clip.mp4").expect(200);
+    const reel = { kind: "reel", videoFile: up.body.name, caption: "", shareToFeed: true };
+    await request(app).post("/api/publish").send({ request: { ...reel, collaborators: ["a", "b", "c", "d"] } }).expect(400);
+    await request(app).post("/api/publish").send({ request: { ...reel, collaborators: ["not a name"] } }).expect(400);
+    await request(app).post("/api/publish").send({ request: { ...reel, collaborators: ["@visit.salina"] } }).expect(400);
+    await request(app).post("/api/publish").send({ request: { ...reel, coverMs: -1 } }).expect(400);
+    const trial = await request(app).post("/api/publish").send({ request: { ...reel, trial: "MANUAL", collaborators: ["visit.salina"] } }).expect(400);
+    expect(trial.body.error).toContain("соавтор");
   });
 });
 
@@ -539,11 +577,16 @@ describe("trial reel queue", () => {
   async function upload(app: ReturnType<typeof createApp>, name: string): Promise<string> {
     return (await request(app).post("/api/uploads").attach("file", Buffer.from("v"), name).expect(200)).body.name;
   }
+  /** Two slots a day, so the tests below see slots fill up within a day and roll over to the next. */
+  async function twoSlots(app: ReturnType<typeof createApp>): Promise<void> {
+    await request(app).put("/api/trials/slots").send({ times: ["16:00", "17:00"], timeZone: "UTC" }).expect(200);
+  }
 
-  it("starts with 16:00 and 17:00 UTC slots and an empty queue", async () => {
+  it("starts with one reel a day at 18:00 UTC and an empty queue", async () => {
     const { app } = setup();
     expect((await request(app).get("/api/trials").expect(200)).body).toEqual({
-      slots: { times: ["16:00", "17:00"], timeZone: "UTC" },
+      slots: { times: ["18:00"], timeZone: "UTC" },
+      slotWarning: null,
       queue: [],
       history: [],
       accountTrials: expect.any(Array),
@@ -560,6 +603,7 @@ describe("trial reel queue", () => {
 
   it("queues a batch into the next free slots, after anything already queued", async () => {
     const { app } = setup(); // now = 2026-10-27T12:00Z
+    await twoSlots(app);
     const a = await upload(app, "a.mp4");
     const b = await upload(app, "b.mp4");
     const c = await upload(app, "c.mp4");
@@ -584,6 +628,7 @@ describe("trial reel queue", () => {
 
   it("moves a reel up the queue, and closes the gap a cancelled one leaves", async () => {
     const { app } = setup();
+    await twoSlots(app);
     const files = [await upload(app, "a.mp4"), await upload(app, "b.mp4"), await upload(app, "c.mp4")];
     await request(app).post("/api/trials").send({ graduation: "MANUAL", items: files.map((f, i) => ({ videoFile: f, caption: "ABC"[i] })) }).expect(200);
     const queue = () => request(app).get("/api/trials").then((r) => r.body.queue as { id: number; dueAt: string; request: { caption: string } }[]);
@@ -601,6 +646,7 @@ describe("trial reel queue", () => {
 
   it("publishes a due trial reel and lists it in the history", async () => {
     const { app, ctx } = setup();
+    await twoSlots(app);
     const a = await upload(app, "a.mp4");
     await request(app).post("/api/trials").send({ graduation: "MANUAL", items: [{ videoFile: a, caption: "A" }] }).expect(200);
     await ctx.scheduler.tick(new Date("2026-10-27T16:00:00Z"));
@@ -629,6 +675,7 @@ describe("trial reel queue", () => {
 
   it("lists the newest published trial reel first", async () => {
     const { app, ctx } = setup();
+    await twoSlots(app);
     const files = [await upload(app, "a.mp4"), await upload(app, "b.mp4")];
     await request(app).post("/api/trials").send({ graduation: "MANUAL", items: files.map((f, i) => ({ videoFile: f, caption: "AB"[i] })) }).expect(200);
     await ctx.scheduler.tick(new Date("2026-10-27T18:00:00Z"));

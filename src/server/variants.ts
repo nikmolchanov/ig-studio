@@ -286,10 +286,12 @@ export function registerVariantRoutes(app: express.Express, ctx: Context, upload
   });
 
   app.post("/api/variants/:id/queue", (req, res) => {
-    const { graduation } = asBadRequest(() => z.object({ graduation: z.enum(["MANUAL", "SS_PERFORMANCE"]) }).parse(req.body));
+    // The caption may be edited first: a repeat needs its own first line.
+    const queueSchema = z.object({ graduation: z.enum(["MANUAL", "SS_PERFORMANCE"]), caption: z.string().max(2200).optional() });
+    const { graduation, caption } = asBadRequest(() => queueSchema.parse(req.body));
     const variant = ctx.store.variant(Number(req.params.id));
     if (variant?.status !== "ready" || !variant.file) throw new BadRequest("В очередь можно поставить только готовый вариант");
-    const [scheduledId] = scheduleTrials(ctx, [{ videoFile: join(ctx.uploadsDir, variant.file), caption: variant.sourceCaption }], graduation);
+    const [scheduledId] = scheduleTrials(ctx, [{ videoFile: join(ctx.uploadsDir, variant.file), caption: caption ?? variant.sourceCaption }], graduation);
     ctx.store.setVariant(variant.id, { status: "queued", scheduledId: scheduledId! });
     res.json({ ok: true, scheduledId });
   });

@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { DailyValue, PostInsights, PublishRequest, ScheduledPost, ScheduleState, ViewSnapshot } from "../domain/types.ts";
 import { funnelConfigSchema, type Contact, type ContactEvent, type Funnel, type FunnelConfig, type FunnelMode, type Stage } from "../domain/funnels.ts";
+import type { LedgerEntry } from "../domain/roi.ts";
 import type { VariantKind } from "../domain/variants.ts";
 
 const SCHEMA = `
@@ -59,6 +60,29 @@ CREATE TABLE IF NOT EXISTS funnels (
   mode TEXT NOT NULL CHECK (mode IN ('test', 'live')),
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('expense', 'income')),
+  category TEXT NOT NULL,
+  amount REAL NOT NULL CHECK (amount > 0),
+  note TEXT NOT NULL DEFAULT '',
+  post_id TEXT
+);
+CREATE TABLE IF NOT EXISTS collab_partners (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('idea', 'invited', 'agreed', 'declined')),
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  biography TEXT NOT NULL,
+  website TEXT,
+  seen_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS funnel_contacts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   funnel_id INTEGER NOT NULL,
@@ -78,14 +102,24 @@ CREATE TABLE IF NOT EXISTS funnel_contacts (
 const UPSERT_VIEWS =
   "INSERT INTO view_snapshots (post_id, at, views) VALUES (?, ?, ?) ON CONFLICT(post_id, at) DO UPDATE SET views = excluded.views";
 
+const collaborators = z.array(z.string()).optional();
 const requestSchema: z.ZodType<PublishRequest> = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("image"), imageUrl: z.string(), caption: z.string() }),
+  z.object({ kind: z.literal("image"), imageUrl: z.string(), caption: z.string(), collaborators }),
   // Rows written before trial reels existed have no trial field: they were ordinary reels.
-  z.object({ kind: z.literal("reel"), videoFile: z.string(), caption: z.string(), shareToFeed: z.boolean(), trial: z.enum(["MANUAL", "SS_PERFORMANCE"]).nullable().default(null) }),
+  z.object({
+    kind: z.literal("reel"),
+    videoFile: z.string(),
+    caption: z.string(),
+    shareToFeed: z.boolean(),
+    trial: z.enum(["MANUAL", "SS_PERFORMANCE"]).nullable().default(null),
+    coverMs: z.number().optional(),
+    collaborators,
+  }),
   z.object({
     kind: z.literal("carousel"),
     caption: z.string(),
     items: z.array(z.object({ kind: z.enum(["image", "video"]), url: z.string() })),
+    collaborators,
   }),
 ]);
 
@@ -244,6 +278,25 @@ function toContact(r: ContactRow): Contact {
 
 const eventsJson = (events: ContactEvent[]) => JSON.stringify(events.map((e) => ({ ...e, at: e.at.getTime() })));
 
+export type CollabStatus = "idea" | "invited" | "agreed" | "declined";
+
+/** An account to post a collab with, and how far the talk went. */
+export interface CollabPartner {
+  id: number;
+  username: string;
+  note: string;
+  status: CollabStatus;
+  updatedAt: Date;
+}
+
+/** The profile's name, bio and link as they were from `since` until the next version. */
+export interface ProfileVersion {
+  name: string;
+  biography: string;
+  website: string | null;
+  since: Date;
+}
+
 export class Store {
   private readonly db: DatabaseSync;
 
@@ -271,6 +324,56 @@ export class Store {
   followerHistory(): DailyValue[] {
     const rows = this.db.prepare("SELECT date, followers FROM follower_counts ORDER BY date").all() as { date: string; followers: number }[];
     return rows.map((r) => ({ date: r.date, value: r.followers }));
+  }
+
+  addEntry(e: Omit<LedgerEntry, "id">): number {
+    const result = this.db.prepare("INSERT INTO ledger (date, kind, category, amount, note, post_id) VALUES (?, ?, ?, ?, ?, ?)").run(e.date, e.kind, e.category, e.amount, e.note, e.postId);
+    return Number(result.lastInsertRowid);
+  }
+
+  deleteEntry(id: number): boolean {
+    return Number(this.db.prepare("DELETE FROM ledger WHERE id = ?").run(id).changes) > 0;
+  }
+
+  ledger(): LedgerEntry[] {
+    const rows = this.db.prepare("SELECT * FROM ledger ORDER BY date, id").all() as { id: number; date: string; kind: LedgerEntry["kind"]; category: string; amount: number; note: string; post_id: string | null }[];
+    return rows.map((r) => ({ id: r.id, date: r.date, kind: r.kind, category: r.category, amount: r.amount, note: r.note, postId: r.post_id }));
+  }
+
+  /** A new partner, or null when the name is already on the list (in any case). */
+  addPartner(username: string, note: string, at: Date): number | null {
+    const result = this.db.prepare("INSERT OR IGNORE INTO collab_partners (username, note, status, updated_at) VALUES (?, ?, 'idea', ?)").run(username, note, at.getTime());
+    return Number(result.changes) ? Number(result.lastInsertRowid) : null;
+  }
+
+  /** Sets what is given; returns false for an unknown partner. */
+  updatePartner(id: number, patch: { status?: CollabStatus; note?: string }, at: Date): boolean {
+    const row = this.db.prepare("SELECT status, note FROM collab_partners WHERE id = ?").get(id) as { status: CollabStatus; note: string } | undefined;
+    if (!row) return false;
+    this.db.prepare("UPDATE collab_partners SET status = ?, note = ?, updated_at = ? WHERE id = ?").run(patch.status ?? row.status, patch.note ?? row.note, at.getTime(), id);
+    return true;
+  }
+
+  deletePartner(id: number): boolean {
+    return Number(this.db.prepare("DELETE FROM collab_partners WHERE id = ?").run(id).changes) > 0;
+  }
+
+  partners(): CollabPartner[] {
+    const rows = this.db.prepare("SELECT * FROM collab_partners ORDER BY id").all() as { id: number; username: string; note: string; status: CollabStatus; updated_at: number }[];
+    return rows.map((r) => ({ id: r.id, username: r.username, note: r.note, status: r.status, updatedAt: new Date(r.updated_at) }));
+  }
+
+  /** Keeps the profile's name, bio and link when any of them changed since the last version; returns whether it did. */
+  recordProfile(p: Omit<ProfileVersion, "since">, at: Date): boolean {
+    const last = this.profileVersions().at(-1);
+    if (last && last.name === p.name && last.biography === p.biography && last.website === p.website) return false;
+    this.db.prepare("INSERT INTO profile_versions (name, biography, website, seen_at) VALUES (?, ?, ?, ?)").run(p.name, p.biography, p.website, at.getTime());
+    return true;
+  }
+
+  profileVersions(): ProfileVersion[] {
+    const rows = this.db.prepare("SELECT name, biography, website, seen_at FROM profile_versions ORDER BY seen_at, id").all() as { name: string; biography: string; website: string | null; seen_at: number }[];
+    return rows.map((r) => ({ name: r.name, biography: r.biography, website: r.website, since: new Date(r.seen_at) }));
   }
 
   /** Recording the same post at the same moment twice keeps one row. */

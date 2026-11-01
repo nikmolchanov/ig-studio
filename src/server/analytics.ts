@@ -22,10 +22,16 @@ import {
   type AudienceSplit,
   type FollowDay,
 } from "../domain/analytics.ts";
-import { bestTimes } from "../domain/metrics.ts";
-import type { Audience, Breakdown, DemographicKey } from "../domain/types.ts";
-import type { InstagramSource, TotalBreakdown, TotalMetric } from "../instagram/source.ts";
+import { hashtagRows, hashtagsOf, tagCountBands } from "../domain/hashtags.ts";
+import { bestTimes, rankPosts } from "../domain/metrics.ts";
+import { comparisons, growthCurve, rank } from "../domain/postreport.ts";
+import { CATEGORIES, postRoi, roi } from "../domain/roi.ts";
+import { findings, funnelSteps, linkHint, pinnedPicks, versionWindows, type Totals } from "../domain/profile.ts";
+import type { Audience, Breakdown, DemographicKey, Post } from "../domain/types.ts";
+import type { InstagramSource, SumMetric, TotalBreakdown, TotalMetric } from "../instagram/source.ts";
 import type { Context } from "./context.ts";
+import { coverUrl } from "./covers.ts";
+import { currencyOf } from "./ledger.ts";
 import { asBadRequest, BadRequest } from "./http.ts";
 
 const DAY_MS = 86_400_000;
@@ -33,6 +39,10 @@ const POSTS = 100;
 const TOP = 5;
 const REEL_TOP = 6;
 const PLACES = 6;
+const GRID = 12;
+const PIN_DAYS = 90;
+/** Instagram totals an account number over at most 30 days at a time. */
+const MAX_TOTAL_DAYS = 30;
 /** Account numbers change slowly, and the growth tab alone asks once per day of the period (up to 90 times). */
 const CACHE_MS = 30 * 60_000;
 /** Instagram finalises a day's follows and unfollows within about a week; after eight days a day is closed. */
@@ -48,19 +58,19 @@ const querySchema = z.object({
 
 /** Account totals and demographics, remembered per source, so a new token starts with nothing. Failures are not remembered. */
 class AccountCache {
-  private readonly bySource = new WeakMap<InstagramSource, Map<string, { at: number; value: Promise<Breakdown> }>>();
+  private readonly bySource = new WeakMap<InstagramSource, Map<string, { at: number; value: Promise<unknown> }>>();
   private readonly now: () => Date;
 
   constructor(now: () => Date) {
     this.now = now;
   }
 
-  get(source: InstagramSource, key: string, load: () => Promise<Breakdown>): Promise<Breakdown> {
+  get<T>(source: InstagramSource, key: string, load: () => Promise<T>): Promise<T> {
     const cache = this.bySource.get(source) ?? new Map();
     this.bySource.set(source, cache);
     const at = this.now().getTime();
     const hit = cache.get(key);
-    if (hit && at - hit.at < CACHE_MS) return hit.value;
+    if (hit && at - hit.at < CACHE_MS) return hit.value as Promise<T>;
     const value = load();
     cache.set(key, { at, value });
     value.catch(() => cache.delete(key));
@@ -71,6 +81,7 @@ class AccountCache {
 interface Account {
   source: InstagramSource;
   total(metric: TotalMetric, breakdown: TotalBreakdown, since: Date, until: Date): Promise<Breakdown>;
+  sum(metric: SumMetric, since: Date, until: Date): Promise<number>;
   demographics(audience: Audience, key: DemographicKey): Promise<Breakdown>;
 }
 
@@ -191,10 +202,113 @@ const timing: Tab = async (ctx, query, account) => {
   return { slots: bestTimes(posts, insights) };
 };
 
-const TABS: Record<string, Tab> = { growth, reach, audience, content, reels, posts, timing };
+/** Reach, profile visits, follows and link taps between two moments; a number Instagram refuses is null. */
+async function totals(account: Account, since: Date, until: Date): Promise<Totals> {
+  const sum = (metric: SumMetric) => account.sum(metric, since, until).catch(() => null);
+  const [reach, visits, linkTaps, follows] = await Promise.all([
+    sum("reach"),
+    sum("profile_views"),
+    sum("website_clicks"),
+    account.total("follows_and_unfollows", "follow_type", since, until).catch(() => null),
+  ]);
+  return { reach, visits, linkTaps, follows: follows && (follows.FOLLOWER ?? 0), unfollows: follows && (follows.NON_FOLLOWER ?? 0) };
+}
+
+/** Each kept version of the profile with the visits and follows of its time; under a day old, nothing yet. */
+async function versionStats(ctx: Context, account: Account) {
+  const versions = ctx.store.profileVersions();
+  const windows = versionWindows(versions, ctx.now());
+  return Promise.all(
+    versions.map(async (v, i) => {
+      const w = windows[i]!;
+      const counted = w.days >= 1 ? await totals(account, w.since, w.until) : null;
+      return { ...v, days: Math.floor(w.days), visits: counted?.visits ?? null, follows: counted?.follows ?? null };
+    }),
+  );
+}
+
+/** The profile grid as a visitor sees it: what the app will post next, then the latest posts; trial reels stay off it. */
+function grid(ctx: Context, posts: Post[], multiples: Map<string, number | null>) {
+  const queued = ctx.scheduler
+    .list()
+    .filter((p) => p.state.status === "scheduled" && !(p.request.kind === "reel" && p.request.trial))
+    .sort((a, b) => b.dueAt.getTime() - a.dueAt.getTime())
+    .map((p) => ({ id: `queued-${p.id}`, kind: p.request.kind, image: coverUrl(ctx, p.request), permalink: null, caption: p.request.caption, multiple: null, queued: true, dueAt: p.dueAt }));
+  const shown = posts
+    .filter((p) => p.sharedToFeed !== false)
+    .map((p) => ({ id: p.id, kind: p.kind, image: p.thumbnailUrl ?? p.mediaUrl, permalink: p.permalink, caption: p.caption, multiple: multiples.get(p.id) ?? null, queued: false, dueAt: null }));
+  return [...queued, ...shown].slice(0, GRID);
+}
+
+const profile: Tab = async (ctx, { days }, account) => {
+  const span = Math.min(days, MAX_TOTAL_DAYS);
+  const { since, until } = accountWindow(ctx.now(), span);
+  const before = new Date(since.getTime() - span * DAY_MS);
+  const [me, all] = await Promise.all([account.source.profile(), account.source.posts(POSTS)]);
+  // Only the real account's profile is history; the demo's would mix into it.
+  if (account.source.live) ctx.store.recordProfile(me, ctx.now());
+  const ranked = rankPosts(all, await ctx.insights(all));
+  // Pin from the last three months, trial reels aside: followers have not seen them.
+  const recent = new Set(postsInRange(all, ctx.now(), PIN_DAYS, false).map((p) => p.id));
+  const [current, previous, versions] = await Promise.all([totals(account, since, until), totals(account, before, since), versionStats(ctx, account)]);
+  return {
+    profile: me,
+    current,
+    previous,
+    steps: funnelSteps(current, previous),
+    findings: findings(current, previous),
+    linkHint: linkHint(me),
+    versions,
+    pinned: pinnedPicks(ranked.filter((r) => recent.has(r.post.id))),
+    grid: grid(ctx, all, new Map(ranked.map((r) => [r.post.id, r.multiple]))),
+  };
+};
+
+const hashtags: Tab = async (ctx, query, account) => {
+  const { posts, insights } = await rowsOf(ctx, query, account);
+  const ranked = rankPosts(posts, insights);
+  return { tags: hashtagRows(ranked), bands: tagCountBands(ranked) };
+};
+
+/** Spend and income of the period (to today) against what Instagram counted over it. */
+const roiTab: Tab = async (ctx, { days }, account) => {
+  const span = Math.min(days, MAX_TOTAL_DAYS);
+  const { since, until } = accountWindow(ctx.now(), span);
+  const [counted, views] = await Promise.all([totals(account, since, until), account.sum("views", since, until).catch(() => null)]);
+  const results = { views, reach: counted.reach, visits: counted.visits, follows: counted.follows };
+  const today = ctx.now().toISOString().slice(0, 10);
+  return { results, roi: roi(ctx.store.ledger(), since.toISOString().slice(0, 10), today, results), currency: currencyOf(ctx), categories: CATEGORIES };
+};
+
+const TABS: Record<string, Tab> = { growth, reach, audience, content, reels, posts, timing, profile, hashtags, roi: roiTab };
+
+/** One post up close: its numbers against the norm, its place, its growth curve, its hashtags and its money. */
+async function postReport(ctx: Context, id: string) {
+  const all = await ctx.source().posts(POSTS);
+  const post = all.find((p) => p.id === id);
+  if (!post) throw new BadRequest("Такой публикации нет среди 100 последних");
+  const insights = await ctx.insights(all);
+  const rows = postRows(all, insights);
+  const row = rows.find((r) => r.id === id)!;
+  const tags = new Set(hashtagsOf(post.caption));
+  return {
+    post,
+    comparisons: comparisons(row, rows),
+    rank: rank(row, rows),
+    curve: growthCurve(row, rows, ctx.store.viewSnapshots(all.map((p) => p.id))),
+    hashtags: hashtagRows(rankPosts(all, insights)).filter((t) => tags.has(t.tag)),
+    roi: postRoi(ctx.store.ledger(), id, row.views),
+    currency: currencyOf(ctx),
+    categories: CATEGORIES,
+  };
+}
 
 export function registerAnalyticsRoutes(app: express.Express, ctx: Context): void {
   const cache = new AccountCache(ctx.now);
+
+  app.get("/api/analytics/post/:id", async (req, res) => {
+    res.json({ live: ctx.source().live, ...(await postReport(ctx, req.params.id)) });
+  });
 
   app.get("/api/analytics/:tab", async (req, res) => {
     if (!Object.hasOwn(TABS, req.params.tab)) throw new BadRequest(`Нет вкладки «${req.params.tab}»`);
@@ -204,6 +318,7 @@ export function registerAnalyticsRoutes(app: express.Express, ctx: Context): voi
       source,
       total: (metric, breakdown, since, until) =>
         cache.get(source, `${metric}|${breakdown}|${since.getTime()}|${until.getTime()}`, () => source.accountTotal(metric, breakdown, since, until)),
+      sum: (metric, since, until) => cache.get(source, `${metric}|sum|${since.getTime()}|${until.getTime()}`, () => source.accountSum(metric, since, until)),
       demographics: (who, key) => cache.get(source, `${who}|${key}`, () => source.demographics(who, key)),
     };
     res.json({ live: source.live, range: query.days, trials: query.trials, ...(await TABS[req.params.tab]!(ctx, query, account)) });

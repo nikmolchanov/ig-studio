@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ZodError } from "zod";
+import type { Thread } from "../domain/inbox.ts";
 import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, PostInsights, Profile, PublishRequest, Surface, TrialGraduation } from "../domain/types.ts";
 import {
   containerStatusSchema,
@@ -18,10 +19,12 @@ import {
   parsePost,
   parsePostInsights,
   parseProfile,
+  parseThreads,
+  parseTotal,
   refreshSchema,
   uploadContainerSchema,
 } from "./parse.ts";
-import type { AccountMetric, IncomingMessage, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
+import type { AccountMetric, IncomingMessage, InstagramSource, SumMetric, TotalBreakdown, TotalMetric } from "./source.ts";
 
 const HOST = "https://graph.instagram.com";
 const PROFILE_FIELDS =
@@ -53,6 +56,12 @@ function reelAudience(shareToFeed: boolean, trial: TrialGraduation | null): Para
 }
 
 const seconds = (at: Date): string => String(Math.floor(at.getTime() / 1000));
+
+/** Co-authors invited to a post; nothing is sent without them. */
+const coAuthors = (list: string[] | undefined): Params => (list?.length ? { collaborators: JSON.stringify(list) } : {});
+
+/** The reel's cover frame; without it Instagram takes the first. */
+const cover = (ms: number | undefined): Params => (ms === undefined ? {} : { thumb_offset: String(ms) });
 
 export class InstagramError extends Error {
   readonly code: number | undefined;
@@ -140,6 +149,11 @@ export class GraphSource implements InstagramSource {
     return this.parse(parseBreakdown, await this.get("me/insights", params));
   }
 
+  async accountSum(metric: SumMetric, since: Date, until: Date): Promise<number> {
+    const params = { metric, period: "day", metric_type: "total_value", since: seconds(since), until: seconds(until) };
+    return this.parse(parseTotal, await this.get("me/insights", params));
+  }
+
   async demographics(audience: Audience, key: DemographicKey): Promise<Breakdown> {
     const params = { metric: DEMOGRAPHIC_METRICS[audience], period: "lifetime", metric_type: "total_value", breakdown: key, timeframe: "this_month" };
     return this.parse(parseBreakdown, await this.get("me/insights", params));
@@ -181,6 +195,11 @@ export class GraphSource implements InstagramSource {
     return all.filter((m) => m.userId !== ownId && m.at.getTime() >= since.getTime());
   }
 
+  async conversations(ownId: string): Promise<Thread[]> {
+    const fields = "participants,messages.limit(20){id,created_time,from,message}";
+    return this.parse((raw) => parseThreads(raw, ownId), await this.get("me/conversations", { platform: "instagram", fields, limit: "25" }));
+  }
+
   async followsMe(userId: string): Promise<boolean | null> {
     return this.parse(followSchema.parse, await this.get(userId, { fields: "is_user_follow_business" })).is_user_follow_business ?? null;
   }
@@ -194,9 +213,13 @@ export class GraphSource implements InstagramSource {
   private async createContainer(request: PublishRequest): Promise<string> {
     switch (request.kind) {
       case "image":
-        return this.container({ image_url: request.imageUrl, caption: request.caption });
+        return this.container({ image_url: request.imageUrl, caption: request.caption, ...coAuthors(request.collaborators) });
       case "reel":
-        return this.uploadReel(request.videoFile, request.caption, reelAudience(request.shareToFeed, request.trial));
+        return this.uploadReel(request.videoFile, request.caption, {
+          ...reelAudience(request.shareToFeed, request.trial),
+          ...cover(request.coverMs),
+          ...coAuthors(request.collaborators),
+        });
       case "carousel": {
         const children: string[] = [];
         for (const item of request.items) {
@@ -205,7 +228,7 @@ export class GraphSource implements InstagramSource {
           await this.waitUntilFinished(child);
           children.push(child);
         }
-        return this.container({ media_type: "CAROUSEL", children: children.join(","), caption: request.caption });
+        return this.container({ media_type: "CAROUSEL", children: children.join(","), caption: request.caption, ...coAuthors(request.collaborators) });
       }
     }
   }

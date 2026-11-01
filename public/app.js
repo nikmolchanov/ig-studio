@@ -281,6 +281,47 @@ function captionReview(caption) {
 
 // ---------- pages ----------
 
+/** What ig-reel is told for a follow-up: the hit, its numbers and the account's hook rules. */
+function followUpRequest(hit) {
+  return [
+    `Мой рилс набрал ${times(hit.multiple)} моей нормы${hit.views != null ? ` (${num(hit.views)} просмотров)` : ""} — нужно продолжение до ${date(hit.deadline)}.`,
+    `Рилс: ${hit.post.permalink}\nПодпись:\n${hit.post.caption || "(без подписи)"}`,
+    "Придумай продолжение: то же место или тема, новый угол и новая первая строка — число и недосказанность о месте, не повтор старого хука. Дай 3 варианта хука, сценарий по секундам и текст на экране с первого кадра.",
+  ].join("\n\n");
+}
+
+/** A reel that took off in the last two days: when to follow it up, and two ways to start. */
+function followUpCard(hit) {
+  const variant = async (e) => {
+    const done = busy(e.target, "Создаю…");
+    try {
+      await api("/api/variants", { method: "POST", body: { sourceId: hit.post.id, kinds: ["hook"] } });
+      location.hash = "#/trials";
+    } catch (err) {
+      alert(err.message);
+      done();
+    }
+  };
+  const when = hit.hoursLeft
+    ? `Продолжение лучше выложить до ${date(hit.deadline)} — осталось ${hit.hoursLeft} ч.${hit.freeDay ? ` Ближайший день без рилса: ${shortDate(hit.freeDay)}.` : " Все дни до этого срока уже заняты рилсами."}`
+    : "48 часов после публикации прошли: продолжение всё ещё поможет, но уже слабее.";
+  return h("div", { class: "panel followup stack-sm" },
+    h("div", {}, h("span", { class: "tag good" }, `хит · ${times(hit.multiple)} нормы`), " ", h("a", { href: hit.post.permalink, target: "_blank", rel: "noreferrer" }, firstLine(hit.post.caption, 90))),
+    h("div", { class: "small" }, when),
+    hit.safari ? h("div", { class: "warn-text small" }, "! Сафари — вне основной серии: продолжение лучше выложить trial-рилсом.") : null,
+    hit.trial ? h("div", { class: "muted small" }, "Пока его видели только не подписчики: покажите его подписчикам в приложении Instagram («Поделиться с подписчиками»).") : null,
+    h("div", { class: "row" },
+      h("button", { class: "primary", onclick: () => openStudio("ig-reel", followUpRequest(hit)) }, "Сценарий продолжения"),
+      h("button", { onclick: variant, title: "Тот же ролик с самым цепляющим моментом в начале — для Trial Reels" }, "Trial-вариант с новым началом")));
+}
+
+/** Hits waiting for a follow-up; empty and silent when there are none or the check fails. */
+function followUps() {
+  const box = h("div", { class: "stack" });
+  api("/api/followups").then(({ hits }) => box.replaceChildren(...hits.map(followUpCard))).catch(() => {});
+  return box;
+}
+
 async function overviewPage() {
   const data = await api("/api/overview");
   const p = data.profile;
@@ -300,6 +341,7 @@ async function overviewPage() {
       "«Лучшие из последних публикаций» — посты, собравшие больше всего просмотров. Множитель показывает, во сколько раз пост обогнал вашу обычную публикацию.",
       "«Лучшее время» — дни и часы, когда ваши посты вовлекают сильнее. Подробнее — во вкладке «Аналитика».",
     ]),
+    followUps(),
     h("div", { class: "grid kpis" }, kpis.map(([label, value, hint]) => h("div", { class: "panel kpi" }, h("div", { class: "value" }, value), h("div", { class: "label" }, term(label, hint))))),
     h("div", { class: "grid two", style: "margin-top:12px" }, barChart(data.followersDaily, "Новые подписчики по дням"), barChart(data.reachDaily, "Охват аккаунта по дням")),
     h("div", { class: "row spread" }, h("h2", {}, `Лучшие из последних ${data.postCount} публикаций`), h("button", { onclick: () => openStudio("ig-audit", "Разбери мои последние публикации: что сработало, почему, что перестать делать.") }, "Аудит с ig-audit")),
@@ -413,7 +455,7 @@ function postsTable(rows) {
           "tr",
           {},
           h("td", {}, r.post.thumbnailUrl || r.post.mediaUrl ? h("img", { class: "thumb", src: r.post.thumbnailUrl || r.post.mediaUrl, alt: "", loading: "lazy" }) : h("div", { class: "thumb" })),
-          h("td", {}, h("a", { href: r.post.permalink, target: "_blank", rel: "noreferrer" }, firstLine(r.post.caption, 60)), h("div", { class: "muted small" }, SURFACES[r.post.surface] ?? r.post.surface)),
+          h("td", {}, postLink(r.post, 60), h("div", { class: "muted small" }, SURFACES[r.post.surface] ?? r.post.surface)),
           h("td", {}, date(r.post.postedAt)),
           h("td", { class: "num" }, multipleTag(r.multiple)),
           ["views", "reach"].map((k) => h("td", { class: "num" }, num(r.insights[k]))),
@@ -521,53 +563,6 @@ async function viralityPage() {
   );
 }
 
-function commentView(item, rerender) {
-  const { comment, post } = item;
-  const input = h("input", { placeholder: "Ваш ответ…" });
-  const reply = async (e) => {
-    if (!input.value.trim()) return;
-    const done = busy(e.target, "Отправка…");
-    try {
-      await api(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { method: "POST", body: { text: input.value } });
-      await rerender();
-    } catch (err) {
-      alert(err.message);
-      done();
-    }
-  };
-  const toggleHidden = async () => {
-    await api(`/api/comments/${encodeURIComponent(comment.id)}/hide`, { method: "POST", body: { hidden: !comment.hidden } }).catch((err) => alert(err.message));
-    await rerender();
-  };
-  return h(
-    "div",
-    { class: "comment" },
-    h("div", { class: "row spread" }, h("strong", {}, `@${comment.author}`), h("span", { class: "muted small" }, `${date(comment.postedAt)} · к посту «${firstLine(post.caption, 40)}»`)),
-    h("div", { style: comment.hidden ? "opacity:.5" : "" }, comment.text, comment.hidden ? h("span", { class: "tag" }, " скрыт") : null),
-    comment.replies.map((r) => h("div", { class: "reply small" }, h("strong", {}, `@${r.author} `), r.text)),
-    h("div", { class: "row", style: "margin-top:6px" }, h("div", { style: "flex:1" }, input), h("button", { class: "primary", onclick: reply }, "Ответить"), h("button", { onclick: toggleHidden }, comment.hidden ? "Показать" : "Скрыть")),
-  );
-}
-
-async function commentsPage() {
-  const container = h("div", {});
-  const render = async () => {
-    const items = await api("/api/comments/recent");
-    const posts = [...new Map(items.map((i) => [i.post.id, i.post])).values()];
-    container.replaceChildren(
-      pageIntro("comments", "Комментарии", "Свежие комментарии со всех ваших постов в одном месте.", [
-        "Напишите ответ и нажмите «Ответить» — он сразу уйдёт в Instagram от вашего имени.",
-        "«Скрыть» прячет комментарий от всех, кроме его автора; вернуть можно кнопкой «Показать».",
-        "Кнопки ниже открывают AI-студию: она подготовит черновики ответов на комментарии поста, а отправите их вы.",
-      ]),
-      h("div", { class: "panel row" }, h("span", {}, "Черновики ответов от ig-reply для поста:"),
-        posts.slice(0, 6).map((p) => h("button", { onclick: () => openStudio("ig-reply", "Разбери комментарии и подготовь черновики ответов. Я отправлю их сам.", p.id) }, firstLine(p.caption, 28)))),
-      h("div", { class: "panel", style: "margin-top:12px" }, items.length ? items.map((i) => commentView(i, render)) : h("p", { class: "muted" }, "Комментариев пока нет. Новые появятся здесь, как только их оставят под вашими постами.")),
-    );
-  };
-  await render();
-  return container;
-}
 
 /** Live playbook lint of an opening line and a caption, shown under the fields. */
 function lintPanel(opening, caption) {
@@ -604,10 +599,87 @@ function captionField() {
   return { caption, opening, preview, lint: lintPanel(opening, caption) };
 }
 
+/**
+ * The checks before the queue (one reel a day, a new first line, no failed lines, safari outside the
+ * series, the ask at the end), for what `planned()` says is about to be queued. check() re-runs them now.
+ */
+function checksBox(planned) {
+  const box = h("div", { class: "checks small" });
+  let warnings = [];
+  let timer = null;
+  const show = () =>
+    box.replaceChildren(
+      warnings.length
+        ? h("div", { class: "stack-sm" }, h("strong", {}, "Проверка перед очередью"), warnings.map((w) => h("div", { class: "warn-text" }, `! ${w.message}`)))
+        : h("span", { class: "ok" }, "✓ Проверка перед очередью: замечаний нет"),
+    );
+  const check = async () => {
+    clearTimeout(timer);
+    const res = await api("/api/checks", { method: "POST", body: planned() }).catch(() => null);
+    if (res) warnings = res.warnings;
+    show();
+    return warnings;
+  };
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(check, 400);
+  };
+  return { box, check, later };
+}
+
+/**
+ * Uploads the picked video at once and cuts frames from it; a click picks the reel's cover. The upload
+ * is kept, so publishing does not send the file again. picked() gives { name, coverMs } or null.
+ */
+function coverPicker(fileInput) {
+  const box = h("div", { class: "stack-sm" });
+  let picked = null;
+  fileInput.addEventListener("change", async () => {
+    picked = null;
+    const file = fileInput.files[0];
+    if (!file) return box.replaceChildren();
+    box.replaceChildren(h("span", { class: "muted small" }, "Загружаю видео и нарезаю кадры для обложки…"));
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const { name } = await api("/api/uploads", { method: "POST", body: form });
+      picked = { name, coverMs: undefined };
+      const { frames } = await api("/api/covers", { method: "POST", body: { videoFile: name } });
+      const tiles = frames.map((f) => h("button", { class: "cover-frame", type: "button", title: `${(f.ms / 1000).toFixed(1)} с`, onclick: () => {
+        picked.coverMs = f.ms;
+        tiles.forEach((t) => t.classList.toggle("active", t === tiles[frames.indexOf(f)]));
+      } }, h("img", { src: f.url, alt: `Кадр на ${(f.ms / 1000).toFixed(1)} с` })));
+      box.replaceChildren(h("label", {}, "Обложка — кадр, который увидят в сетке профиля"), h("div", { class: "cover-frames" }, tiles),
+        note("Не выбрали — Instagram возьмёт первый кадр. Лучше всего кадр с текстом-хуком или самый узнаваемый вид."));
+    } catch (e) {
+      box.replaceChildren(errorBox(e));
+    }
+  });
+  return { box, picked: () => picked };
+}
+
+/** Suggestions for the co-author field: partners who agreed first, from the Profile tab's list. */
+function collabNames() {
+  const list = h("datalist", { id: "collab-names" });
+  api("/api/collabs").then((partners) => {
+    const order = { agreed: 0, invited: 1, idea: 2, declined: 3 };
+    list.replaceChildren(...partners.sort((a, b) => order[a.status] - order[b.status]).map((p) => h("option", { value: p.username }, COLLAB_STATUS[p.status][0])));
+  }).catch(() => {});
+  return list;
+}
+
+/** Up to three Instagram names, with or without @, separated by commas or spaces. */
+const collaboratorNames = (text) => text.split(/[\s,]+/).map((n) => n.replace(/^@/, "").trim()).filter(Boolean);
+
+/** The line a confirmation adds when the checks found something. */
+const warningsLine = (warnings) => (warnings.length ? `\n\nЗамечаний проверки: ${warnings.length} — они показаны под подписью. Всё равно продолжить?` : "");
+
 async function publishPage() {
   const settings = await api("/api/settings");
   const kind = h("select", {}, h("option", { value: "reel" }, "Рилс из файла"), h("option", { value: "image" }, "Фото по ссылке"), h("option", { value: "carousel" }, "Карусель по ссылкам"));
   const file = h("input", { type: "file", accept: "video/mp4,video/quicktime" });
+  const cover = coverPicker(file);
+  const coAuthors = h("input", { placeholder: "например visit.salina, aeolian_islands", list: "collab-names" });
   const shareToFeed = h("input", { type: "checkbox", checked: true });
   const imageUrl = h("input", { placeholder: "https://… (публичная ссылка на JPEG)" });
   const imageFile = h("input", { type: "file", accept: "image/jpeg" });
@@ -615,8 +687,11 @@ async function publishPage() {
   const { caption, opening, preview, lint } = captionField();
   const dueAt = h("input", { type: "datetime-local" });
   const result = h("div", {});
+  const checks = checksBox(() => ({ caption: caption.value, kind: kind.value, trial: false, dueAt: (dueAt.value ? new Date(dueAt.value) : new Date()).toISOString() }));
+  for (const [field, event] of [[caption, "input"], [dueAt, "change"], [kind, "change"]]) field.addEventListener(event, checks.later);
+  checks.check();
 
-  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), file, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"), h("div", { class: "muted small" }, "Если выключить, рилс будет виден только во вкладке Reels вашего профиля."));
+  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), file, cover.box, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"), h("div", { class: "muted small" }, "Если выключить, рилс будет виден только во вкладке Reels вашего профиля."));
   const imageBox = h("div", { class: "stack" }, h("label", {}, "Ссылка на изображение"), imageUrl,
     settings.publicBaseUrl ? h("div", {}, h("label", {}, "…или загрузить файл (будет доступен по вашему публичному адресу)"), imageFile) : h("p", { class: "muted small" }, "Instagram скачивает фото по публичной ссылке. Чтобы загружать файлы с компьютера, укажите публичный адрес приложения в настройках (например, через туннель)."));
   const carouselBox = h("div", { class: "stack" }, h("label", {}, "Элементы карусели"), items);
@@ -636,22 +711,25 @@ async function publishPage() {
 
   async function buildRequest() {
     const text = caption.value;
+    const collaborators = collaboratorNames(coAuthors.value);
     if (kind.value === "reel") {
       if (!file.files[0]) throw new Error("Выберите видео");
-      return { kind: "reel", videoFile: (await upload(file)).name, caption: text, shareToFeed: shareToFeed.checked };
+      const ready = cover.picked();
+      const name = ready?.name ?? (await upload(file)).name;
+      return { kind: "reel", videoFile: name, caption: text, shareToFeed: shareToFeed.checked, coverMs: ready?.coverMs, collaborators };
     }
     if (kind.value === "image") {
       const url = imageFile.files?.[0] ? (await upload(imageFile)).publicUrl : imageUrl.value.trim();
-      return { kind: "image", imageUrl: url, caption: text };
+      return { kind: "image", imageUrl: url, caption: text, collaborators };
     }
     const list = items.value.split("\n").map((s) => s.trim()).filter(Boolean);
-    return { kind: "carousel", caption: text, items: list.map((url) => ({ kind: /\.(mp4|mov)(\?|$)/i.test(url) ? "video" : "image", url })) };
+    return { kind: "carousel", caption: text, items: list.map((url) => ({ kind: /\.(mp4|mov)(\?|$)/i.test(url) ? "video" : "image", url })), collaborators };
   }
 
   async function submit(e) {
     const when = dueAt.value ? new Date(dueAt.value) : null;
     const question = when ? `Запланировать публикацию на ${when.toLocaleString("ru-RU")}?` : "Опубликовать сейчас в ваш Instagram?";
-    if (!confirm(question)) return;
+    if (!confirm(question + warningsLine(await checks.check()))) return;
     const done = busy(e.target, "Публикую…");
     try {
       const body = { request: await buildRequest(), ...(when ? { dueAt: when.toISOString() } : {}) };
@@ -675,8 +753,10 @@ async function publishPage() {
     h("div", { class: "panel stack" },
       h("label", {}, "1. Формат"), kind, reelBox, imageBox, carouselBox,
       h("div", { class: "row spread" }, h("label", {}, "2. Подпись"), h("button", { onclick: () => openStudio("ig-caption", caption.value ? `Улучши подпись:\n\n${caption.value}` : "Напиши подпись к моему следующему посту про: ") }, "Написать с ig-caption")),
-      caption, preview, captionReview(caption),
+      caption, preview, checks.box, captionReview(caption),
       h("label", {}, "Первая фраза рилса — для проверки по плейбуку, не публикуется"), opening, lint,
+      h("label", {}, "Соавторы (коллаб) — до трёх аккаунтов через запятую, без @"), coAuthors, collabNames(),
+      note("Каждому придёт приглашение в Instagram; когда примет, пост появится и в его профиле — так вас увидит его аудитория. Список партнёров — на вкладке «Профиль»."),
       h("label", {}, "3. Когда опубликовать"), dueAt, h("div", { class: "muted small" }, "Пусто — сразу после нажатия. С датой — пост встанет в «Расписание»."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: submit }, "Опубликовать")),
       result),
@@ -1513,7 +1593,7 @@ const fileName = (path) => path.split("/").pop().replace(/^[0-9a-f]{8}-/, "");
 const baseName = (name) => name.replace(/\.[^.]+$/, "");
 
 /** Daily slot times and their zone, saved for the whole queue. */
-function slotsPanel(slots) {
+function slotsPanel(slots, warning) {
   const times = h("input", { value: slots.times.join(", "), placeholder: "16:00, 17:00" });
   const zone = h("select", {}, h("option", { value: "UTC" }, "UTC"), h("option", { value: "local" }, "местное время"));
   zone.value = slots.timeZone;
@@ -1533,6 +1613,7 @@ function slotsPanel(slots) {
   return h("div", { class: "panel stack" },
     h("h2", { style: "margin-top:0" }, "Слоты публикации"),
     h("p", { class: "muted small" }, "Каждый день в эти часы выходит по одному рилсу из очереди. Новые рилсы встают в ближайшие свободные слоты после уже запланированных."),
+    warning ? h("p", { class: "warn-text small" }, `! ${warning}`) : null,
     h("div", { class: "row" }, h("div", { style: "flex:2;min-width:180px" }, times), h("div", { style: "flex:1;min-width:140px" }, zone), h("button", { class: "primary", onclick: save }, "Сохранить"), status));
 }
 
@@ -1552,16 +1633,24 @@ function addBatchPanel(onAdded) {
   }
   async function render() {
     const texts = await captionTexts();
-    rows = [...videos.files].map((file) => ({ file, caption: h("textarea", { rows: 3, maxlength: 2200, placeholder: "Подпись" }) }));
-    rows.forEach((r) => (r.caption.value = texts.get(baseName(r.file.name)) ?? ""));
-    list.replaceChildren(...rows.map((r, i) => h("div", { class: "trial-row" }, h("strong", { class: "small" }, `${i + 1}. ${r.file.name}`), r.caption)));
+    rows = [...videos.files].map((file) => {
+      const caption = h("textarea", { rows: 3, maxlength: 2200, placeholder: "Подпись" });
+      caption.value = texts.get(baseName(file.name)) ?? "";
+      // The slot is picked when the batch is added, so only the text is checked here.
+      const checks = checksBox(() => ({ caption: caption.value, kind: "reel", trial: true }));
+      caption.addEventListener("input", checks.later);
+      checks.check();
+      return { file, caption, checks };
+    });
+    list.replaceChildren(...rows.map((r, i) => h("div", { class: "trial-row" }, h("strong", { class: "small" }, `${i + 1}. ${r.file.name}`), r.caption, r.checks.box)));
   }
   videos.addEventListener("change", render);
   captions.addEventListener("change", render);
 
   const add = async (e) => {
     if (!rows.length) return status.replaceChildren(h("span", { class: "error" }, "Выберите видео"));
-    if (!confirm(`Поставить ${rows.length} пробных рилсов в очередь? Они опубликуются в ваш Instagram в ближайшие слоты.`)) return;
+    const warnings = (await Promise.all(rows.map((r) => r.checks.check()))).flat();
+    if (!confirm(`Поставить ${rows.length} пробных рилсов в очередь? Они опубликуются в ваш Instagram в ближайшие слоты.${warningsLine(warnings)}`)) return;
     const done = busy(e.target, "Загружаю…");
     try {
       const items = [];
@@ -1603,7 +1692,7 @@ function queueTable(queue, refresh) {
       h("td", {}, i + 1),
       h("td", {}, date(p.dueAt)),
       h("td", { class: "small" }, fileName(p.request.videoFile)),
-      h("td", {}, firstLine(p.request.caption, 60)),
+      h("td", {}, firstLine(p.request.caption, 60), p.warnings.map((w) => h("div", { class: "warn-text small" }, `! ${w.message}`))),
       h("td", {}, h("span", { class: "tag" }, GRADUATION[p.request.trial])),
       h("td", {}, h("div", { class: "row" },
         i > 0 ? act("↑", () => api(`/api/trials/${p.id}/move`, { method: "POST", body: { direction: "up" } })) : null,
@@ -1647,7 +1736,7 @@ async function trialsPage() {
   // Made once: it keeps polling while variants render, so a queue refresh must not recreate it.
   const variants = variantsPanel(() => render());
   const render = async () => {
-    const { slots, queue, history, accountTrials } = await api("/api/trials");
+    const { slots, slotWarning, queue, history, accountTrials } = await api("/api/trials");
     const repack = async () => {
       await api("/api/trials/repack", { method: "POST" }).catch((e) => alert(e.message));
       await render();
@@ -1659,9 +1748,10 @@ async function trialsPage() {
         "«Выпуск вручную» — вы сами решаете в приложении Instagram, показать ли рилс подписчикам. «Авто, если зайдёт» — Instagram покажет его подписчикам сам, если он хорошо пойдёт.",
         "Музыку из библиотеки Instagram через API прикрепить нельзя: звук должен быть уже в видео. Публикация идёт, пока приложение запущено.",
       ]),
+      followUps(),
       variants,
       h("h2", {}, "Слоты и своя очередь"),
-      slotsPanel(slots),
+      slotsPanel(slots, slotWarning),
       h("div", { style: "margin-top:12px" }, addBatchPanel(render)),
       h("div", { class: "row spread" }, h("h2", {}, `Очередь (${queue.length})`), queue.length > 1 ? h("button", { onclick: repack, title: "Сдвинуть очередь в ближайшие слоты без пропусков" }, "Уплотнить") : null),
       queueTable(queue, render),
@@ -1793,8 +1883,28 @@ function variantCard(v, refresh, onQueued) {
       h("div", { class: "small" }, firstLine(v.sourceCaption, 70)),
       v.note ? h("div", { class: "muted small" }, v.note) : null,
       v.error ? h("div", { class: "error small" }, v.error) : null,
-      v.status === "ready" ? h("div", { class: "row" }, graduation, act("В очередь", () => api(`/api/variants/${v.id}/queue`, { method: "POST", body: { graduation: graduation.value } }), "primary")) : null,
+      v.status === "ready" ? queueForm(v, graduation, act) : null,
       ["ready", "failed"].includes(v.status) ? act("Удалить", () => api(`/api/variants/${v.id}`, { method: "DELETE" })) : null));
+}
+
+/**
+ * Queueing a ready variant: first the caption, prefilled with the old one, with the checks; a repeat
+ * needs its own first line. The form opens on demand, so the card stays short.
+ */
+function queueForm(v, graduation, act) {
+  const caption = h("textarea", { rows: 4, maxlength: 2200 });
+  caption.value = v.sourceCaption;
+  const checks = checksBox(() => ({ caption: caption.value, kind: "reel", trial: true }));
+  caption.addEventListener("input", checks.later);
+  const queue = async () => {
+    const warnings = await checks.check();
+    if (warnings.length && !confirm(`Поставить вариант в очередь?${warningsLine(warnings)}`)) return;
+    await api(`/api/variants/${v.id}/queue`, { method: "POST", body: { graduation: graduation.value, caption: caption.value } });
+  };
+  const form = h("div", { class: "stack-sm", hidden: true }, h("label", { class: "small" }, "Подпись — поменяйте первую строку, если она повторяет старую"), caption, checks.box,
+    h("div", { class: "row" }, graduation, act("Поставить в очередь", queue, "primary")));
+  const open = h("button", { class: "primary", onclick: () => { form.hidden = false; open.hidden = true; checks.check(); caption.focus(); } }, "В очередь…");
+  return h("div", { class: "stack-sm" }, open, form);
 }
 
 function variantsPanel(onQueued) {
@@ -2064,7 +2174,7 @@ async function funnelsPage() {
 
 // ---------- analytics ----------
 
-const ANALYTICS_TABS = { growth: "Рост", content: "Контент", reels: "Рилсы", "reels-ai": "Reels AI", posts: "Посты", audience: "Аудитория", timing: "Время", reach: "Охват" };
+const ANALYTICS_TABS = { growth: "Рост", content: "Контент", reels: "Рилсы", "reels-ai": "Reels AI", posts: "Посты", hashtags: "Хештеги", roi: "ROI", audience: "Аудитория", timing: "Время", reach: "Охват" };
 const RANGE_OPTIONS = { 7: "7 дн.", 14: "14 дн.", 30: "30 дн.", 90: "90 дн." };
 const REACH_TYPES = { REEL: "Рилсы", CAROUSEL_CONTAINER: "Карусели", POST: "Фото", STORY: "Сторис", AD: "Реклама", IGTV: "Видео" };
 const CONTACT_BUTTONS = { EMAIL: "Почта", CALL: "Звонок", TEXT: "Сообщение", DIRECTION: "Маршрут", BOOK_NOW: "Запись", INSTANT_EXPERIENCE: "Мгновенный опыт", UNDEFINED: "Другое" };
@@ -2074,7 +2184,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 state.analytics = { tab: "growth", days: 30, trials: true };
 /** Tabs built from posts, where trial reels can be counted or left out. */
-const POST_TABS = new Set(["content", "reels", "timing"]);
+const POST_TABS = new Set(["content", "reels", "timing", "hashtags"]);
 
 const compact = (n) => (n == null ? "—" : Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 }).format(n));
 const signed = (n) => (n > 0 ? `+${num(n)}` : num(n));
@@ -2173,8 +2283,11 @@ function divergingBars(series) {
   return h("div", {}, chart, axis(series));
 }
 
+/** A post's line: opens its page here; ↗ opens it in Instagram. */
 function postLink(r, max = 46) {
-  return h("a", { href: r.permalink, target: "_blank", rel: "noopener", title: firstLine(r.caption, 300) }, firstLine(r.caption, max));
+  return h("span", {},
+    h("a", { href: `#/post/${encodeURIComponent(r.id)}`, title: firstLine(r.caption, 300) }, firstLine(r.caption, max)), " ",
+    h("a", { href: r.permalink, target: "_blank", rel: "noopener", class: "muted small", title: "Открыть в Instagram" }, "↗"));
 }
 
 const trialMark = (r) => (r.trial ? h("span", { class: "tag trial-mark", title: "Trial-рилс: его видят только не подписчики" }, "trial") : null);
@@ -2202,7 +2315,9 @@ function rankList(rows, key, format, empty = "Нет данных за пери�
 const PAGE_ROWS = 10;
 
 /** A post table sorted by a numeric column; clicking a header sorts by it, again flips the order. */
-function sortableTable(rows, columns, initial) {
+const POST_LEAD = { label: "Публикация", cell: (r) => [postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)} `, trialMark(r))] };
+
+function sortableTable(rows, columns, initial, lead = POST_LEAD) {
   if (!rows.length) return note("Нет публикаций за период.");
   let key = initial;
   let desc = true;
@@ -2215,10 +2330,10 @@ function sortableTable(rows, columns, initial) {
       h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => { desc = c.key === key ? !desc : true; key = c.key; render(); } }, term(c.label), c.key === key ? (desc ? " ▼" : " ▲") : ""),
     );
     const body = (all ? sorted : sorted.slice(0, PAGE_ROWS)).map((r) =>
-      h("tr", {}, h("td", { class: "post-cell" }, postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)} `, trialMark(r))), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
+      h("tr", {}, h("td", { class: "post-cell" }, lead.cell(r)), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
     );
     const more = rows.length > PAGE_ROWS ? h("button", { class: "tag-action plain", onclick: () => { all = !all; render(); } }, all ? "Свернуть" : `Показать все (${rows.length})`) : null;
-    wrap.replaceChildren(...[h("table", {}, h("tr", {}, h("th", {}, "Публикация"), head), body), more].filter(Boolean));
+    wrap.replaceChildren(...[h("table", {}, h("tr", {}, h("th", {}, lead.label), head), body), more].filter(Boolean));
   };
   render();
   return wrap;
@@ -2470,7 +2585,7 @@ function reachView(d) {
   );
 }
 
-const ANALYTICS_VIEWS = { growth: growthView, content: contentView, reels: reelsView, "reels-ai": reelsAiView, posts: postsView, audience: audienceView, timing: timingView, reach: reachView };
+const ANALYTICS_VIEWS = { growth: growthView, content: contentView, reels: reelsView, "reels-ai": reelsAiView, posts: postsView, hashtags: hashtagsView, roi: roiView, audience: audienceView, timing: timingView, reach: reachView };
 /** Tabs with a fixed period of their own, where the range picker does not apply. */
 const FIXED_PERIOD = { audience: "Демография — за текущий месяц: другого периода Instagram для неё не даёт.", "reels-ai": "Разбираются рилсы за последние 90 дней." };
 
@@ -2491,7 +2606,7 @@ async function analyticsPage() {
     try {
       const data = await api(`/api/analytics/${tab}?days=${days}&trials=${trials ? 1 : 0}`);
       if (state.analytics.tab !== tab || state.analytics.days !== days || state.analytics.trials !== trials) return;
-      body.replaceChildren(ANALYTICS_VIEWS[tab](data));
+      body.replaceChildren(ANALYTICS_VIEWS[tab](data, load));
     } catch (e) {
       body.replaceChildren(errorBox(e));
     } finally {
@@ -2501,7 +2616,8 @@ async function analyticsPage() {
   load();
   return h("div", {},
     pageIntro("analytics", "Аналитика", "Что работает, что нет и что делать дальше.", [
-      "Вкладки: Рост — подписчики; Контент — все посты; Рилсы — досмотры и хуки; Reels AI — разбор самих видео; Посты — фото и карусели; Аудитория — кто вас смотрит; Время — когда публиковать; Охват — откуда приходят зрители.",
+      "Вкладки: Рост — подписчики; Контент — все посты; Рилсы — досмотры и хуки; Reels AI — разбор самих видео; Посты — фото и карусели; Хештеги — какие теги ходят с сильными постами; ROI — окупаются ли затраты; Аудитория — кто вас смотрит; Время — когда публиковать; Охват — откуда приходят зрители.",
+      "Нажмите на название поста — откроется его подробная карточка; ↗ открывает пост в Instagram.",
       "«Период» меняет все цифры вкладки.",
       "Таблицы сортируются нажатием на заголовок столбца, ссылки открывают пост в Instagram.",
       "Наведите на подчёркнутое слово — появится объяснение.",
@@ -2509,7 +2625,407 @@ async function analyticsPage() {
     controls, body);
 }
 
-const PAGES = { overview: overviewPage, analytics: analyticsPage, funnels: funnelsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: commentsPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
+// ---------- hashtags, ROI ----------
+
+const TAG_COLUMNS = [col("posts", "Постов"), col("multiple", "Множитель", times), col("lift", "Подъём", times), col("medianViews", "Просм."), col("medianReach", "Охват"), col("saveShareRate", "Сохр.+реп.", pct)];
+const TAG_LEAD = { label: "Хештег", cell: (r) => [h("strong", {}, `#${r.tag}`), h("div", { class: "muted small" }, `последний раз ${shortDate(r.lastUsed)}`)] };
+Object.assign(TERMS, {
+  Постов: "Сколько публикаций за период несли этот хештег.",
+  Подъём: "Множитель постов с хештегом ÷ множитель постов без него. 2× — с ним посты в среднем вдвое сильнее.",
+  "Сохр.+реп.": "Медиана (сохранения + репосты) ÷ охват у постов с хештегом.",
+});
+
+function hashtagsView(d) {
+  const reliable = d.tags.filter((t) => t.reliable);
+  const rare = d.tags.filter((t) => !t.reliable);
+  return h("div", { class: "stack-lg" },
+    card("Хештеги за период", "теги из трёх постов и больше: как посты с ними сыграли против вашей нормы · нажмите на столбец, чтобы отсортировать",
+      reliable.length ? sortableTable(reliable, TAG_COLUMNS, "lift", TAG_LEAD) : note("Ни один тег не стоял в трёх постах за период — возьмите период длиннее."),
+      note("Подъём — во сколько раз посты с тегом сильнее постов без него. Хештег не делает пост сильным сам по себе, но показывает, какие темы и места у вас заходят.")),
+    rare.length
+      ? h("details", { class: "panel" }, h("summary", {}, `Редкие теги — в одном-двух постах (${rare.length})`),
+          note("Их подъём — это просто сила тех одного-двух постов, а не тега."), sortableTable(rare, TAG_COLUMNS, "lift", TAG_LEAD))
+      : null,
+    card("Сколько хештегов ставить", "множитель постов по числу тегов в подписи; плейбук советует 1–5",
+      h("table", {}, h("tr", {}, h("th", {}, "Тегов"), h("th", { class: "num" }, "Постов"), h("th", { class: "num" }, "Множитель")),
+        d.bands.map((b) => h("tr", {}, h("td", {}, b.band), h("td", { class: "num" }, b.posts), h("td", { class: "num" }, times(b.multiple)))))));
+}
+
+const money = (n, currency) => (n == null ? "—" : `${Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ${currency}`);
+const LEDGER_KINDS = { expense: "Расход", income: "Доход" };
+
+/** A form for one expense or income; a post can be named, so its own page shows what it cost and brought. */
+function ledgerForm(d, reload, postId = null) {
+  const kind = h("select", { style: "width:auto" }, Object.entries(LEDGER_KINDS).map(([v, l]) => h("option", { value: v }, l)));
+  const category = h("select", { style: "width:auto" });
+  const fill = () => category.replaceChildren(...d.categories[kind.value].map((c) => h("option", { value: c }, c)));
+  kind.addEventListener("change", fill);
+  fill();
+  const amount = h("input", { type: "number", min: "0", step: "0.01", placeholder: `Сумма, ${d.currency}`, style: "width:130px" });
+  const day = h("input", { type: "date", value: new Date().toISOString().slice(0, 10), style: "width:auto" });
+  const comment = h("input", { placeholder: "Заметка (необязательно)" });
+  const status = h("span", { class: "small" });
+  const add = async (e) => {
+    const done = busy(e.target, "Сохраняю…");
+    try {
+      await api("/api/ledger", { method: "POST", body: { date: day.value, kind: kind.value, category: category.value, amount: Number(amount.value), note: comment.value, postId } });
+      await reload();
+    } catch (err) {
+      status.replaceChildren(h("span", { class: "error" }, err.message));
+      done();
+    }
+  };
+  return h("div", { class: "row" }, kind, category, amount, day, h("div", { style: "flex:1;min-width:160px" }, comment), h("button", { class: "primary", onclick: add }, "Добавить"), status);
+}
+
+function ledgerTable(entries, currency, reload) {
+  const remove = (id) => async () => {
+    if (!confirm("Удалить запись?")) return;
+    await api(`/api/ledger/${id}`, { method: "DELETE" }).catch((e) => alert(e.message));
+    await reload();
+  };
+  return h("div", { class: "table-wrap" }, h("table", {}, entries.map((e) => h("tr", {},
+    h("td", {}, shortDate(e.date)),
+    h("td", {}, h("span", { class: `tag ${e.kind === "income" ? "good" : ""}` }, LEDGER_KINDS[e.kind])),
+    h("td", {}, e.category, e.note ? h("div", { class: "muted small" }, e.note) : null),
+    h("td", {}, e.postId ? h("a", { href: `#/post/${encodeURIComponent(e.postId)}` }, "пост") : ""),
+    h("td", { class: "num" }, money(e.amount, currency)),
+    h("td", {}, h("button", { onclick: remove(e.id) }, "Удалить"))))));
+}
+
+function roiView(d, reload) {
+  const r = d.roi;
+  const c = d.currency;
+  const currency = h("input", { value: c, style: "width:80px", title: "Валюта всех сумм" });
+  currency.addEventListener("change", async () => {
+    await api("/api/ledger/currency", { method: "PUT", body: { currency: currency.value } }).catch((e) => alert(e.message));
+    await reload();
+  });
+  return h("div", { class: "stack-lg" },
+    h("div", { class: "grid kpis" },
+      stat("Расходы", money(r.spend, c)),
+      stat("Доходы", money(r.income, c)),
+      stat("ROI", r.roi == null ? "—" : signedPct(r.roi), "(доходы − расходы) ÷ расходы"),
+      stat("Цена подписчика", money(r.costPerFollower, c), `подписок за период: ${num(d.results.follows)}`),
+      stat("Цена 1000 просмотров", money(r.costPer1000Views, c), `просмотров: ${num(d.results.views)}`),
+      stat("Цена визита в профиль", money(r.costPerVisit, c), `визитов: ${num(d.results.visits)}`)),
+    card("Добавить расход или доход", "Instagram не знает ваших денег: впишите их сами — подписки, поездки, реклама, оплата коллаба", ledgerForm(d, reload),
+      h("div", { class: "row small muted" }, "Валюта:", currency)),
+    card("По статьям", "за период", r.byCategory.length
+      ? h("table", {}, r.byCategory.map((b) => h("tr", {}, h("td", {}, LEDGER_KINDS[b.kind]), h("td", {}, b.category), h("td", { class: "num" }, money(b.amount, c)))))
+      : note("За период записей нет.")),
+    card("Записи", "за период; запись с постом видна и на его странице", r.entries.length
+      ? ledgerTable(r.entries, c, reload)
+      : note("Пока пусто. Начните с регулярных расходов: подписки на сервисы, музыка, поездки на съёмки.")),
+    note(`Период ROI — до ${d.range > 30 ? 30 : d.range} последних дней: больше Instagram за раз не суммирует.`));
+}
+
+// ---------- one post ----------
+
+const BETTER_LOW = new Set(["skipRate"]);
+
+function normTag(c) {
+  if (c.ratio == null) return null;
+  const [good, bad] = BETTER_LOW.has(c.key) ? [c.ratio <= 0.9, c.ratio >= 1.1] : [c.ratio >= 1.1, c.ratio <= 0.9];
+  return h("span", { class: `tag ${good ? "good" : bad ? "bad" : ""}` }, `${times(c.ratio)} нормы`);
+}
+
+const FORMATS = { pct, ms: duration, times, num };
+
+/** Views by hours since posting, this post against the median of other posts at the same age. */
+function curveChart(curve) {
+  if (curve.filter((p) => p.views != null).length < 2) return note("Кривой пока нет: приложение записывает просмотры свежих постов раз в час, пока запущено.");
+  const W = 600;
+  const H = 160;
+  const hi = Math.max(...curve.flatMap((p) => [p.views ?? 0, p.norm ?? 0]), 1);
+  const x = (i) => (i / (curve.length - 1)) * W;
+  const y = (v) => H - 6 - (v / hi) * (H - 12);
+  const line = (key, cls) => svg("polyline", { class: cls, points: curve.map((p, i) => (p[key] == null ? null : `${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`)).filter(Boolean).join(" "), "vector-effect": "non-scaling-stroke" });
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart line", preserveAspectRatio: "none" }, line("norm", "norm"), line("views", ""));
+  return h("div", {}, chart, h("div", { class: "row spread muted small" }, curve.map((p) => h("span", {}, p.hours < 24 ? `${p.hours} ч` : `${p.hours / 24} д`))),
+    note("Тёмная линия — этот пост, бледная — медиана ваших постов в том же возрасте."));
+}
+
+/** What a skill is told about the post: link, numbers against the norm, caption. */
+function postBrief(d) {
+  const facts = d.comparisons.filter((c) => c.value != null).map((c) => `${c.label} ${FORMATS[c.format](c.value)}${c.ratio != null ? ` (${times(c.ratio)} нормы)` : ""}`).join(", ");
+  return `Пост: ${d.post.permalink} (${date(d.post.postedAt)})\nЦифры: ${facts}.\nПодпись:\n${d.post.caption || "(без подписи)"}`;
+}
+
+async function postPage(id) {
+  const container = h("div", {});
+  const render = async () => {
+    const d = await api(`/api/analytics/post/${encodeURIComponent(id)}`);
+    const p = d.post;
+    const roiBlock = d.roi
+      ? h("div", { class: "grid kpis" }, stat("Расходы на пост", money(d.roi.spend, d.currency)), stat("Доход с поста", money(d.roi.income, d.currency)), stat("Цена 1000 просмотров", money(d.roi.costPer1000Views, d.currency)))
+      : note("Расходов и доходов, привязанных к этому посту, нет.");
+    container.replaceChildren(
+      h("div", { class: "page-intro" },
+        h("h1", {}, firstLine(p.caption, 80)),
+        h("p", { class: "muted lead" }, `${SURFACES[p.surface] ?? p.surface} · ${date(p.postedAt)} · `, d.rank ? `${d.rank.place}-й по просмотрам из ${d.rank.of} · ` : "", h("a", { href: p.permalink, target: "_blank", rel: "noreferrer" }, "открыть в Instagram ↗"))),
+      h("div", { class: "grid kpis" }, d.comparisons.map((c) => h("div", { class: "panel kpi" },
+        h("div", { class: "value" }, FORMATS[c.format](c.value)), h("div", { class: "label" }, term(c.label)), normTag(c)))),
+      note("«× нормы» — против медианы ваших публикаций того же формата за 100 последних постов."),
+      card("Как набирал просмотры", "по часам после публикации", curveChart(d.curve)),
+      card("Хештеги поста", "как посты с этими тегами сыграли среди 100 последних публикаций", d.hashtags.length ? sortableTable(d.hashtags, TAG_COLUMNS, "lift", TAG_LEAD) : note("В подписи нет хештегов.")),
+      card("Окупаемость", "расходы и доходы, привязанные к посту: оплата коллаба, продвижение", roiBlock, ledgerForm(d, render, p.id)),
+      h("div", { class: "row" },
+        h("button", { onclick: () => openStudio("ig-audit", `Разбери этот пост: что сработало, что нет и что сделать в следующем.\n\n${postBrief(d)}`) }, "Разобрать с ig-audit"),
+        p.surface === "REELS" ? h("button", { onclick: () => openStudio("ig-reel", `Придумай продолжение этого рилса с новой первой строкой.\n\n${postBrief(d)}`) }, "Продолжение с ig-reel") : null),
+      h("p", { class: "caption-full muted small" }, p.caption));
+  };
+  await render();
+  return container;
+}
+
+// ---------- one inbox ----------
+
+const INBOX_FILTERS = { all: "Все", waiting: "Без ответа", comment: "Комментарии", dm: "Директ" };
+const INBOX_EMPTY = {
+  all: "Под 10 последними постами комментариев нет, в директе пусто.",
+  waiting: "Всё отвечено.",
+  comment: "Под 10 последними постами комментариев нет.",
+  dm: "В директе пусто.",
+};
+const inboxMatch = (filter) => (i) => filter === "all" || (filter === "waiting" ? !i.answered : i.kind === filter);
+
+function inboxItemView(item, rerender) {
+  const dm = item.kind === "dm";
+  const input = h("input", { placeholder: dm ? "Ответ в директ…" : "Ответ под комментарием…" });
+  const send = async (e) => {
+    if (!input.value.trim()) return;
+    if (!confirm(`Отправить ответ ${dm ? "в директ" : "под комментарием"} @${item.author}? Он сразу уйдёт в Instagram от вашего имени.`)) return;
+    const done = busy(e.target, "Отправка…");
+    try {
+      await api(dm ? `/api/inbox/dm/${encodeURIComponent(item.userId)}` : `/api/comments/${encodeURIComponent(item.id)}/reply`, { method: "POST", body: { text: input.value } });
+      await rerender();
+    } catch (err) {
+      alert(err.message);
+      done();
+    }
+  };
+  const history = dm
+    ? item.messages.slice(-4).map((m) => h("div", { class: `reply small ${m.mine ? "mine" : ""}` }, h("strong", {}, m.mine ? "вы: " : `@${item.author}: `), m.text))
+    : item.replies.map((r) => h("div", { class: "reply small" }, h("strong", {}, `@${r.author} `), r.text));
+  const toggleHidden = async () => {
+    await api(`/api/comments/${encodeURIComponent(item.id)}/hide`, { method: "POST", body: { hidden: !item.hidden } }).catch((err) => alert(err.message));
+    await rerender();
+  };
+  const reply = !dm || item.replyUntil
+    ? h("div", { class: "row", style: "margin-top:6px" }, h("div", { style: "flex:1" }, input), h("button", { class: "primary", onclick: send }, "Ответить"),
+        dm ? h("span", { class: "muted small" }, `можно ответить до ${date(item.replyUntil)}`) : h("button", { onclick: toggleHidden, title: "Скрытый комментарий видит только его автор" }, item.hidden ? "Показать" : "Скрыть"))
+    : h("div", { class: "muted small" }, "Прошло больше 24 часов после сообщения человека — Instagram не даёт ответить через API. Ответьте в приложении.");
+  return h("div", { class: "comment" },
+    h("div", { class: "row spread" },
+      h("span", {}, h("span", { class: "tag" }, dm ? "директ" : "комментарий"), " ", h("strong", {}, `@${item.author}`), " ", h("span", { class: `tag ${item.answered ? "good" : ""}` }, item.answered ? "отвечено" : "ждёт ответа")),
+      h("span", { class: "muted small" }, date(item.at), dm ? "" : ` · к посту «${firstLine(item.post.caption, 40)}»`)),
+    dm ? null : h("div", { style: item.hidden ? "opacity:.5" : "" }, item.text, item.hidden ? h("span", { class: "tag" }, " скрыт") : null),
+    history,
+    reply);
+}
+
+async function inboxPage() {
+  state.inbox ??= { filter: "all" };
+  const container = h("div", {});
+  const render = async () => {
+    const d = await api("/api/inbox");
+    const shown = d.items.filter(inboxMatch(state.inbox.filter));
+    const posts = [...new Map(d.items.filter((i) => i.kind === "comment").map((i) => [i.post.id, i.post])).values()];
+    const filters = Object.fromEntries(Object.entries(INBOX_FILTERS).map(([k, l]) => [k, `${l} (${d.items.filter(inboxMatch(k)).length})`]));
+    container.replaceChildren(...[
+      pageIntro("inbox", "Входящие", "Комментарии со всех постов и сообщения в директ в одном окне.", [
+        "«Без ответа» — то, на что вы ещё не ответили.",
+        "Ответ уходит в Instagram сразу, после подтверждения. В директ Instagram даёт ответить в течение 24 часов после последнего сообщения человека.",
+        "«Скрыть» прячет комментарий от всех, кроме его автора. Кнопки ig-reply готовят черновики ответов на комментарии поста — отправляете вы.",
+      ]),
+      d.directError ? h("div", { class: "panel warn-text small" }, `Директ не загрузился: ${d.directError}`) : null,
+      segmented(filters, state.inbox.filter, (f) => { state.inbox.filter = f; render(); }),
+      posts.length ? h("div", { class: "panel row", style: "margin-top:12px" }, h("span", {}, "Черновики ответов от ig-reply для поста:"),
+        posts.slice(0, 6).map((p) => h("button", { onclick: () => openStudio("ig-reply", "Разбери комментарии и подготовь черновики ответов. Я отправлю их сам.", p.id) }, firstLine(p.caption, 28)))) : null,
+      h("div", { class: "panel", style: "margin-top:12px" }, shown.length ? shown.map((i) => inboxItemView(i, render)) : note(d.directError ? "Комментариев здесь нет, а директ не загрузился — см. выше." : INBOX_EMPTY[state.inbox.filter])),
+    ].filter(Boolean));
+  };
+  await render();
+  return container;
+}
+
+// ---------- profile ----------
+
+const PROFILE_RANGES = { 7: "7 дн.", 14: "14 дн.", 30: "30 дн." };
+const FUNNEL_STEPS = {
+  reach: ["Охват", "Сколько разных людей увидели ваши публикации за период.", null],
+  visits: ["Визиты в профиль", "Сколько раз открыли ваш профиль.", "от охвата"],
+  follows: ["Подписки", "Сколько человек подписались за период.", "визитов"],
+  linkTaps: ["Переходы по ссылке", "Сколько раз нажали на ссылку в шапке профиля.", "визитов"],
+};
+
+/** One step of the funnel: the number, its share of the step before, and both against the period before. */
+function funnelStep(s) {
+  const [label, meaning, of] = FUNNEL_STEPS[s.key];
+  const change = s.value != null && s.previous ? s.value / s.previous - 1 : null;
+  return h("div", { class: "panel kpi" },
+    h("div", { class: "label" }, term(label, meaning)),
+    h("div", { class: "value" }, num(s.value)),
+    of && s.rate != null ? h("div", { class: "small" }, `${pct(s.rate)} ${of}`, s.previousRate != null ? h("span", { class: "muted" }, ` · было ${pct(s.previousRate)}`) : null) : null,
+    change != null ? h("div", { class: `small ${change >= 0 ? "ok" : "warn-text"}` }, `${change >= 0 ? "+" : ""}${Math.round(change * 100)}% к прошлому периоду (${num(s.previous)})`) : null);
+}
+
+/** What the skill is told: the bio, the link and the funnel's numbers, so its advice is about this profile. */
+function profileRequest(d) {
+  const p = d.profile;
+  return [
+    "Оцени мой профиль и перепиши то, что теряет подписчиков: поле имени, шапку, ссылку, закреплённые посты.",
+    `Имя: ${p.name}\nШапка:\n${p.biography || "(пусто)"}\nСсылка: ${p.website || "(нет)"}`,
+    `Цифры за ${d.range > 30 ? 30 : d.range} дней: охват ${num(d.current.reach)}, визиты в профиль ${num(d.current.visits)}, подписки ${num(d.current.follows)}, отписки ${num(d.current.unfollows)}, переходы по ссылке ${num(d.current.linkTaps)}.`,
+    d.findings.length ? `Что видно по цифрам:\n${d.findings.map((f) => `- ${f}`).join("\n")}` : "",
+    d.linkHint ? `Замечание: ${d.linkHint}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+function bioCard(d) {
+  const p = d.profile;
+  return card("Шапка профиля", "это первое, что видит человек из рилса",
+    h("div", { class: "stack-sm" },
+      h("strong", {}, p.name),
+      h("div", { class: "bio" }, p.biography || "Шапка пустая."),
+      p.website ? h("a", { href: p.website, target: "_blank", rel: "noreferrer" }, p.website) : h("div", { class: "muted small" }, "Ссылки нет."),
+      d.linkHint ? h("p", { class: "warn-text small" }, `! ${d.linkHint}`) : null,
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => openStudio("ig-profile", profileRequest(d)) }, "Разобрать профиль с ig-profile")),
+      note("Instagram не даёт менять шапку через API: поправьте её в приложении. Здесь появится новая версия, и под ней — сколько визитов и подписок она принесла.")));
+}
+
+function versionsTable(versions) {
+  if (!versions.length) return note("Версии шапки начнут сохраняться с первого открытия этой вкладки на подключённом аккаунте.");
+  return h("div", { class: "table-wrap" }, h("table", {},
+    h("tr", {}, ["С какого дня", "Шапка", "Дней", "Визиты", "Подписки", "Подписались"].map((t, i) => h("th", { class: i > 1 ? "num" : "" }, t))),
+    versions.map((v) => h("tr", {},
+      h("td", {}, shortDate(v.since)),
+      h("td", {}, firstLine(v.biography, 60), v.website ? h("div", { class: "muted small" }, v.website) : null),
+      h("td", { class: "num" }, v.days),
+      h("td", { class: "num" }, num(v.visits)),
+      h("td", { class: "num" }, num(v.follows)),
+      h("td", { class: "num" }, v.visits ? pct(v.follows / v.visits) : "—")))));
+}
+
+function pinnedList(rows) {
+  if (!rows.length) return note("Нет публикаций за последние 90 дней.");
+  return h("ol", { class: "stack-sm" }, rows.map((r) => h("li", {}, postLink(r.post, 70), " ", multipleTag(r.multiple))));
+}
+
+/** The grid a visitor sees: queued posts on top, then the latest; trial reels are not on it. */
+function profileGrid(items) {
+  return h("div", { class: "profile-grid" }, items.map((g) => {
+    const tile = g.image ? h("img", { src: g.image, alt: firstLine(g.caption, 80), loading: "lazy" }) : h("div", { class: "tile-text small" }, firstLine(g.caption, 80));
+    const badge = g.queued ? h("span", { class: "tag tile-badge" }, `в очереди · ${shortDate(g.dueAt)}`) : g.multiple != null ? h("span", { class: "tag tile-badge" }, times(g.multiple)) : null;
+    const body = [tile, badge];
+    return g.permalink ? h("a", { class: "tile", href: g.permalink, target: "_blank", rel: "noreferrer", title: firstLine(g.caption, 120) }, body) : h("div", { class: "tile", title: firstLine(g.caption, 120) }, body);
+  }));
+}
+
+const COLLAB_STATUS = { idea: ["идея", ""], invited: ["написал", ""], agreed: ["согласен", "good"], declined: ["отказ", "bad"] };
+
+/** What ig-dm is told for an invitation: who, why them, and the reels that show what they would get. */
+function inviteRequest(partner, d) {
+  const best = d.pinned.map((r) => `- ${firstLine(r.post.caption, 90)} — ${r.post.permalink} (${times(r.multiple)} к норме)`).join("\n");
+  return [
+    `Напиши первое сообщение в директ @${partner.username} с приглашением к коллабу.${partner.note ? ` Кто это: ${partner.note}.` : ""}`,
+    `Я — @${d.profile.username}, ${firstLine(d.profile.biography, 120)}.`,
+    "Предложение: я публикую рилс про их место или тему и добавляю их соавтором — рилс появится и в их профиле, их аудитория увидит его без рекламы. Им ничего не нужно снимать.",
+    best ? `Мои рилсы, которые зашли лучше всего:\n${best}` : "",
+    "Коротко, по-человечески, без лести; одна конкретная просьба в конце. Дай также вариант на английском.",
+  ].filter(Boolean).join("\n\n");
+}
+
+function collabCard(d) {
+  const body = h("div", { class: "stack" }, h("p", { class: "muted" }, "Загрузка…"));
+  const username = h("input", { placeholder: "имя аккаунта, например visit.salina" });
+  const comment = h("input", { placeholder: "кто это и почему он (необязательно)" });
+  const status = h("span", { class: "small" });
+  async function render() {
+    const partners = await api("/api/collabs").catch((e) => (body.replaceChildren(errorBox(e)), null));
+    if (!partners) return;
+    const act = (fn) => async () => {
+      await fn().catch((e) => alert(e.message));
+      await render();
+    };
+    const rows = partners.map((p) => {
+      const select = h("select", { style: "width:auto", onchange: act(() => api(`/api/collabs/${p.id}`, { method: "PUT", body: { status: select.value } })) },
+        Object.entries(COLLAB_STATUS).map(([value, [label]]) => h("option", { value, selected: value === p.status }, label)));
+      return h("tr", {},
+        h("td", {}, h("a", { href: `https://www.instagram.com/${p.username}/`, target: "_blank", rel: "noreferrer" }, `@${p.username}`), p.note ? h("div", { class: "muted small" }, p.note) : null),
+        h("td", {}, select),
+        h("td", {}, h("div", { class: "row" },
+          h("button", { onclick: () => openStudio("ig-dm", inviteRequest(p, d)) }, "Приглашение с ig-dm"),
+          h("button", { onclick: act(() => (confirm(`Убрать @${p.username} из списка?`) ? api(`/api/collabs/${p.id}`, { method: "DELETE" }) : Promise.resolve())) }, "Убрать"))));
+    });
+    body.replaceChildren(rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("tr", {}, ["Аккаунт", "Статус", ""].map((t) => h("th", {}, t))), rows)) : note("Пока никого. Начните с трёх: туристическая страница места, которое вы снимали; отель или гид оттуда; дрон-сообщество."));
+  }
+  const add = async (e) => {
+    const done = busy(e.target, "Добавляю…");
+    try {
+      await api("/api/collabs", { method: "POST", body: { username: username.value, note: comment.value } });
+      username.value = "";
+      comment.value = "";
+      status.replaceChildren();
+      await render();
+    } catch (err) {
+      status.replaceChildren(h("span", { class: "error" }, err.message));
+    } finally {
+      done();
+    }
+  };
+  render();
+  return card("Коллабы", "с кем выложить пост вдвоём: он появится в обоих профилях", body,
+    h("div", { class: "row" }, h("div", { style: "flex:1;min-width:160px" }, username), h("div", { style: "flex:2;min-width:180px" }, comment), h("button", { class: "primary", onclick: add }, "Добавить"), status),
+    note("Написать первым может только человек: Instagram не даёт бизнес-аккаунту писать тем, кто не писал ему. «Приглашение с ig-dm» готовит текст — отправьте его сами. Когда партнёр согласится, укажите его в поле «Соавторы» на вкладке «Новый пост»."));
+}
+
+function profileView(d) {
+  return h("div", { class: "stack-lg" },
+    h("div", { class: "funnel-steps" }, d.steps.map(funnelStep)),
+    card("Что видно", "по цифрам этого периода против прошлого",
+      d.findings.length ? h("ul", { class: "stack-sm" }, d.findings.map((f) => h("li", {}, f))) : note("Instagram не вернул цифр за период.")),
+    h("div", { class: "grid two" },
+      bioCard(d),
+      card("Что закрепить", "три публикации, которые лучше всего обогнали вашу норму за 90 дней (без сафари)", pinnedList(d.pinned),
+        note("Закрепить можно в приложении Instagram: «···» на посте → «Закрепить в профиле». Через API этого нельзя."))),
+    card("Версии шапки", "что принесла каждая: визиты и подписки за её время (до 30 последних дней)", versionsTable(d.versions)),
+    collabCard(d),
+    card("Сетка профиля", "так её видит человек, открывший профиль: сначала то, что выйдет из очереди, потом последние посты", profileGrid(d.grid),
+      note("Trial-рилсы в сетку не попадают, пока вы не покажете их подписчикам. Обложку рилса можно выбрать на вкладке «Новый пост».")));
+}
+
+async function profilePage() {
+  state.profile ??= { days: 30 };
+  const controls = h("div", { class: "row" });
+  const body = h("div", {}, h("p", { class: "muted" }, "Загрузка…"));
+  async function load() {
+    const { days } = state.profile;
+    controls.replaceChildren(h("span", { class: "muted small" }, "Период"), segmented(PROFILE_RANGES, days, (v) => { state.profile.days = Number(v); load(); }));
+    body.classList.add("loading");
+    try {
+      const data = await api(`/api/analytics/profile?days=${days}`);
+      if (state.profile.days !== days) return;
+      body.replaceChildren(profileView(data));
+    } catch (e) {
+      body.replaceChildren(errorBox(e));
+    } finally {
+      body.classList.remove("loading");
+    }
+  }
+  load();
+  return h("div", {},
+    pageIntro("profile", "Профиль", "Превращает ли профиль зрителей в подписчиков: охват → визиты в профиль → подписки, и что с этим делать.", [
+      "Сверху — воронка за период и как она изменилась к прошлому периоду той же длины.",
+      "«Что видно» объясняет цифры словами: где теряются люди.",
+      "«Разобрать профиль с ig-profile» отправит шапку и эти цифры в AI-студию.",
+      "Поменяли шапку в приложении — здесь появится новая версия, и со временем будет видно, какая приводит больше подписок.",
+    ]),
+    controls, body);
+}
+
+const PAGES = { overview: overviewPage, analytics: analyticsPage, profile: profilePage, post: postPage, inbox: inboxPage, funnels: funnelsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: inboxPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");
@@ -2525,13 +3041,14 @@ let routeId = 0;
 async function route() {
   // A slow page that finishes after the user has moved on must not replace the new one.
   const id = ++routeId;
-  const name = location.hash.replace("#/", "") || "overview";
+  // "#/post/<id>" opens one post; its page sits under Публикации in the menu.
+  const [name, arg] = (location.hash.replace("#/", "") || "overview").split("/");
   const page = document.getElementById("page");
-  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === name));
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === (name === "post" ? "posts" : name)));
   page.replaceChildren(h("p", { class: "muted" }, "Загрузка…"));
   let content;
   try {
-    content = await (PAGES[name] ?? overviewPage)();
+    content = await (PAGES[name] ?? overviewPage)(arg && decodeURIComponent(arg));
   } catch (e) {
     content = errorBox(e);
   }

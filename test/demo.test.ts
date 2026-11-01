@@ -45,6 +45,23 @@ describe("DemoSource", () => {
     expect(await demo.accountTotal("reach", "media_product_type", day(1), day(31))).toHaveProperty("REEL");
   });
 
+  it("sums reach, visits and link taps over a period, more for a longer one", async () => {
+    const demo = new DemoSource(now);
+    const day = (d: number) => new Date(Date.UTC(2026, 9, d));
+    const [reach, visits, taps] = await Promise.all((["reach", "profile_views", "website_clicks"] as const).map((m) => demo.accountSum(m, day(1), day(31))));
+    expect(reach).toBeGreaterThan(visits!);
+    expect(visits).toBeGreaterThan(taps!);
+    expect(await demo.accountSum("profile_views", day(1), day(8))).toBeLessThan(visits!);
+  });
+
+  it("has conversations: one waiting for an answer, one too old to answer, one answered", async () => {
+    const demo = new DemoSource(now);
+    const threads = await demo.conversations("demo");
+    expect(threads.map((t) => [t.username, t.messages.at(-1)!.mine])).toEqual([["anna.creates", false], ["max_films", false], ["kate_design", true]]);
+    expect(threads[1]!.messages[0]!.at).toEqual(new Date(now.getTime() - 50 * 3_600_000));
+    expect(threads[0]).toMatchObject({ id: "demo-thread-1", userId: "demo-user-anna.creates" });
+  });
+
   it("has demographics for every audience and key", async () => {
     const demo = new DemoSource(now);
     for (const audience of ["followers", "engaged", "reached"] as const)

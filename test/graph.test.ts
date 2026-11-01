@@ -205,6 +205,49 @@ describe("GraphSource reading", () => {
     });
   });
 
+  it("reads an account sum without a breakdown, missing as zero", async () => {
+    const since = new Date("2026-10-03T00:00:00Z");
+    const until = new Date("2026-11-01T00:00:00Z");
+    const { graph, calls } = source({ [`GET ${G}/me/insights`]: () => ({ data: [{ name: "profile_views", period: "day", total_value: { value: 91 } }] }) });
+    expect(await graph.accountSum("profile_views", since, until)).toBe(91);
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ metric: "profile_views", period: "day", metric_type: "total_value", since: String(since.getTime() / 1000), until: String(until.getTime() / 1000) });
+    const empty = source({ [`GET ${G}/me/insights`]: () => ({ data: [] }) });
+    expect(await empty.graph.accountSum("website_clicks", since, until)).toBe(0);
+    const bare = source({ [`GET ${G}/me/insights`]: () => ({ data: [{ name: "website_clicks" }] }) });
+    expect(await bare.graph.accountSum("website_clicks", since, until)).toBe(0);
+  });
+
+  it("reads Direct conversations as threads with the other person, the account's own messages marked", async () => {
+    const { graph, calls } = source({
+      [`GET ${G}/me/conversations`]: () => ({
+        data: [
+          {
+            id: "t1",
+            participants: { data: [{ id: "me", username: "nikita" }, { id: "u1", username: "anna" }] },
+            messages: { data: [{ id: "m2", created_time: "2026-11-01T10:00:00+0000", from: { id: "me", username: "nikita" }, message: "Да" }, { id: "m1", created_time: "2026-11-01T09:00:00+0000", from: { id: "u1", username: "anna" }, message: "Привет" }] },
+          },
+          { id: "t2", messages: { data: [{ id: "m3", created_time: "2026-11-01T08:00:00+0000", from: { id: "u2", username: "max" }, message: "?" }] } },
+          { id: "t3" },
+        ],
+      }),
+    });
+    const threads = await graph.conversations("me");
+    expect(threads[0]).toEqual({
+      id: "t1",
+      userId: "u1",
+      username: "anna",
+      messages: [
+        { id: "m2", text: "Да", at: new Date("2026-11-01T10:00:00Z"), mine: true },
+        { id: "m1", text: "Привет", at: new Date("2026-11-01T09:00:00Z"), mine: false },
+      ],
+    });
+    // Without participants the other person is whoever wrote; with nobody, no one.
+    expect(threads[1]).toMatchObject({ userId: "u2", username: "max" });
+    expect(threads[2]).toEqual({ id: "t3", userId: "", username: "", messages: [] });
+    expect(calls[0]!.url.searchParams.get("platform")).toBe("instagram");
+    expect(calls[0]!.url.searchParams.get("fields")).toContain("participants");
+  });
+
   it("reads an empty breakdown as no values", async () => {
     const { graph } = source({ [`GET ${G}/me/insights`]: () => ({ data: [{ name: "profile_links_taps", total_value: { value: 0 } }] }) });
     expect(await graph.accountTotal("profile_links_taps", "contact_button_type", new Date(0), new Date(86_400_000))).toEqual({});
@@ -310,6 +353,41 @@ describe("GraphSource writing", () => {
     const upload = calls[1]!;
     expect(upload.headers).toMatchObject({ Authorization: "OAuth TOKEN", offset: "0", file_size: "10" });
     expect(upload.body).toBe("<10 bytes>");
+  });
+
+  it("sends the cover frame and the co-authors of a reel, and nothing of them when not given", async () => {
+    const routes = {
+      [`POST ${G}/me/media`]: () => ({ id: "cont3" }),
+      [`POST rupload.facebook.com/ig-api-upload/v23.0/cont3`]: () => ({ success: true }),
+      [`GET ${G}/cont3`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "media3" }),
+    };
+    const { graph, calls } = source(routes);
+    await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "c", shareToFeed: true, trial: null, coverMs: 4500, collaborators: ["visit.salina", "aeolian_islands"] }, null, () => {});
+    const create = new URLSearchParams(calls[0]!.body!);
+    expect(create.get("thumb_offset")).toBe("4500");
+    expect(JSON.parse(create.get("collaborators")!)).toEqual(["visit.salina", "aeolian_islands"]);
+    const bare = source(routes);
+    await bare.graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "c", shareToFeed: true, trial: null, collaborators: [] }, null, () => {});
+    const plain = new URLSearchParams(bare.calls[0]!.body!);
+    expect(plain.get("thumb_offset")).toBeNull();
+    expect(plain.get("collaborators")).toBeNull();
+  });
+
+  it("sends the co-authors of a photo and of a carousel, not of its items", async () => {
+    let n = 0;
+    const { graph, calls } = source({
+      [`POST ${G}/me/media`]: () => ({ id: `c${++n}` }),
+      [`GET ${G}/c1`]: () => ({ status_code: "FINISHED" }),
+      [`GET ${G}/c2`]: () => ({ status_code: "FINISHED" }),
+      [`GET ${G}/c3`]: () => ({ status_code: "FINISHED" }),
+      [`GET ${G}/c4`]: () => ({ status_code: "FINISHED" }),
+      [`POST ${G}/me/media_publish`]: () => ({ id: "m" }),
+    });
+    await graph.publish({ kind: "image", imageUrl: "https://x/y.jpg", caption: "c", collaborators: ["visit.salina"] }, null, () => {});
+    await graph.publish({ kind: "carousel", caption: "c", items: [{ kind: "image", url: "https://x/1.jpg" }, { kind: "image", url: "https://x/2.jpg" }], collaborators: ["visit.salina"] }, null, () => {});
+    const creates = calls.filter((c) => c.url.pathname.endsWith("/me/media")).map((c) => new URLSearchParams(c.body!).get("collaborators"));
+    expect(creates).toEqual(['["visit.salina"]', null, null, '["visit.salina"]']);
   });
 
   it("publishes a carousel from child containers", async () => {

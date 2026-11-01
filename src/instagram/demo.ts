@@ -1,6 +1,7 @@
 // Deterministic fake account, used when no access token is configured.
+import type { Thread } from "../domain/inbox.ts";
 import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, PostInsights, Profile, PublishRequest } from "../domain/types.ts";
-import type { AccountMetric, IncomingMessage, InstagramSource, TotalBreakdown, TotalMetric } from "./source.ts";
+import type { AccountMetric, IncomingMessage, InstagramSource, SumMetric, TotalBreakdown, TotalMetric } from "./source.ts";
 
 const DAY_MS = 86_400_000;
 const POST_COUNT = 36;
@@ -21,6 +22,14 @@ const DAILY_TOTALS: Record<string, Breakdown> = {
   "follows_and_unfollows:follow_type": { FOLLOWER: 9, NON_FOLLOWER: 4 },
   "profile_links_taps:contact_button_type": { EMAIL: 0.2, CALL: 0.1 },
 };
+/** A day's worth of each account sum. */
+const DAILY_SUMS: Record<SumMetric, number> = { reach: 900, profile_views: 40, website_clicks: 3, views: 1400 };
+/** Demo conversations: who wrote, and each message as [text, hours ago, written by the account]. */
+const THREADS: [string, [string, number, boolean][]][] = [
+  ["anna.creates", [["Привет! А можно гайд по съёмке?", 30, false], ["Конечно, лови ссылку", 29, true], ["Спасибо, а для iPhone он подходит?", 2, false]]],
+  ["max_films", [["Сколько стоит консультация?", 50, false]]],
+  ["kate_design", [["Давайте сделаем коллаб?", 6, false], ["С радостью, напишу завтра", 5, true]]],
+];
 const DEMOGRAPHICS: Record<DemographicKey, Record<Audience, Breakdown>> = {
   age: {
     followers: { "13-17": 1, "18-24": 14, "25-34": 52, "35-44": 21, "45-54": 8, "55-64": 3, "65+": 1 },
@@ -153,6 +162,12 @@ export class DemoSource implements InstagramSource {
     return Object.fromEntries(Object.entries(rates).map(([k, rate]) => [k, Math.round(rate * days * (0.6 + rand() * 0.8))]));
   }
 
+  async accountSum(metric: SumMetric, since: Date, until: Date): Promise<number> {
+    const days = Math.max(1, Math.round((until.getTime() - since.getTime()) / DAY_MS));
+    const rand = seeded(Math.floor(since.getTime() / DAY_MS) * 17 + metric.length);
+    return Math.round(DAILY_SUMS[metric] * days * (0.6 + rand() * 0.8));
+  }
+
   async demographics(audience: Audience, key: DemographicKey): Promise<Breakdown> {
     return Object.fromEntries(Object.entries(DEMOGRAPHICS[key][audience]).map(([k, share]) => [k, share * 97]));
   }
@@ -185,7 +200,16 @@ export class DemoSource implements InstagramSource {
 
   async sendMessage(_userId: string, _text: string): Promise<void> {}
 
-  /** Nobody writes to the demo account; replies are simulated on the Funnels tab. */
+  async conversations(_ownId: string): Promise<Thread[]> {
+    return THREADS.map(([username, messages], t) => ({
+      id: `demo-thread-${t + 1}`,
+      userId: `demo-user-${username}`,
+      username,
+      messages: messages.map(([text, hours, mine], i) => ({ id: `demo-message-${t + 1}-${i + 1}`, text, at: new Date(this.now.getTime() - hours * 3_600_000), mine })),
+    }));
+  }
+
+  /** Nobody writes to the demo account's funnels; replies are simulated on the Funnels tab. */
   async incomingMessages(_ownId: string, _since: Date): Promise<IncomingMessage[]> {
     return [];
   }

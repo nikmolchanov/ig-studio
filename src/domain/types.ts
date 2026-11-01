@@ -90,11 +90,15 @@ export interface DailyValue {
   value: number;
 }
 
-/** What the user asks to publish. Each kind carries exactly the media it needs. */
+/**
+ * What the user asks to publish. Each kind carries exactly the media it needs. `collaborators`: up to
+ * three accounts invited as co-authors; once one accepts, the post shows on their profile too.
+ * `coverMs`: the reel's frame, in ms from the start, shown as its cover in the grid.
+ */
 export type PublishRequest =
-  | { kind: "image"; imageUrl: string; caption: string }
-  | { kind: "reel"; videoFile: string; caption: string; shareToFeed: boolean; trial: TrialGraduation | null }
-  | { kind: "carousel"; items: CarouselItem[]; caption: string };
+  | { kind: "image"; imageUrl: string; caption: string; collaborators?: string[] }
+  | { kind: "reel"; videoFile: string; caption: string; shareToFeed: boolean; trial: TrialGraduation | null; coverMs?: number; collaborators?: string[] }
+  | { kind: "carousel"; items: CarouselItem[]; caption: string; collaborators?: string[] };
 
 /**
  * A trial reel is shown only to non-followers. MANUAL: you decide in the Instagram app whether

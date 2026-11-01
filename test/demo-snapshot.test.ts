@@ -41,3 +41,10 @@ it("resumes from a container without creating another", async () => {
 it("gives a post id without digits a three-comment thread", async () => {
   expect(await new DemoSource(new Date("2026-10-27T12:00:00Z")).comments("x")).toHaveLength(3);
 });
+
+it("sums the same account totals every time", async () => {
+  const demo = new DemoSource(new Date("2026-10-27T12:00:00Z"));
+  const [since, until] = [new Date("2026-09-27T00:00:00Z"), new Date("2026-10-27T00:00:00Z")];
+  expect(await Promise.all((["reach", "profile_views", "website_clicks"] as const).map((m) => demo.accountSum(m, since, until)))).toEqual([32816, 1461, 110]);
+  expect(await demo.accountSum("profile_views", new Date("2026-10-26T00:00:00Z"), until)).toBe(55);
+});

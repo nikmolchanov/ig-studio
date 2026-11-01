@@ -256,6 +256,16 @@ describe("after a variant is made", () => {
     await request(app).post("/api/variants/999/queue").send({ graduation: "MANUAL" }).expect(400);
   });
 
+  it("queues it with a new first line when one is given", async () => {
+    const { app, idle, giveSource } = setup();
+    await giveSource("demo-4");
+    const { ids } = (await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["reshare"] }).expect(200)).body;
+    await idle();
+    await request(app).post(`/api/variants/${ids[0]}/queue`).send({ graduation: "MANUAL", caption: "Новая первая строка\n\nДальше как было" }).expect(200);
+    const queue = (await request(app).get("/api/trials").expect(200)).body.queue;
+    expect(queue[0].request.caption).toBe("Новая первая строка\n\nДальше как было");
+  });
+
   it("deletes a variant with its file, or without it when the file is already gone", async () => {
     const { app, ctx, idle, giveSource } = setup();
     await giveSource("demo-4");

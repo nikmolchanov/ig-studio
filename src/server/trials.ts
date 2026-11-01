@@ -1,13 +1,16 @@
 // The trial-reel queue: daily slots, batch adding, reordering. Publishing itself is the scheduler's job.
 import type express from "express";
 import { z } from "zod";
+import { slotWarning } from "../domain/checks.ts";
 import { moveInQueue, nextFreeSlots, repack, type SlotPlan } from "../domain/slots.ts";
 import { accountTrials, publishedMediaIds, type AccountTrial } from "../domain/trials.ts";
 import type { ScheduledPost, TrialGraduation } from "../domain/types.ts";
+import { withWarnings } from "./checks.ts";
 import type { Context } from "./context.ts";
 import { asBadRequest, BadRequest, uploadedFile } from "./http.ts";
 
-const DEFAULT_SLOTS: SlotPlan = { times: ["16:00", "17:00"], timeZone: "UTC" };
+/** One reel a day, 19:00 in Warsaw: more than one a day cut the account's median views in October. */
+const DEFAULT_SLOTS: SlotPlan = { times: ["18:00"], timeZone: "UTC" };
 const HISTORY = 50;
 const ACCOUNT_POSTS = 50;
 
@@ -70,7 +73,14 @@ export function registerTrialRoutes(app: express.Express, ctx: Context): void {
 
   app.get("/api/trials", async (_req, res) => {
     const history = historyOf(ctx);
-    res.json({ slots: slotPlan(ctx), queue: queueOf(ctx), history, accountTrials: await trialsOnAccount(ctx, history) });
+    const slots = slotPlan(ctx);
+    res.json({
+      slots,
+      slotWarning: slotWarning(slots.times),
+      queue: await withWarnings(ctx, queueOf(ctx)),
+      history,
+      accountTrials: await trialsOnAccount(ctx, history),
+    });
   });
 
   app.put("/api/trials/slots", (req, res) => {

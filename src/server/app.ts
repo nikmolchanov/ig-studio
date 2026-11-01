@@ -16,6 +16,11 @@ import { InstagramError } from "../instagram/graph.ts";
 import { authorizeUrl, codeFromRedirect, exchangeCode } from "../instagram/oauth.ts";
 import type { Context } from "./context.ts";
 import { registerAnalyticsRoutes } from "./analytics.ts";
+import { registerCheckRoutes } from "./checks.ts";
+import { registerCollabRoutes } from "./collabs.ts";
+import { registerInboxRoutes } from "./inbox.ts";
+import { registerLedgerRoutes } from "./ledger.ts";
+import { registerCoverRoutes } from "./covers.ts";
 import { registerFunnelRoutes } from "./funnels.ts";
 import { registerReelsAiRoutes } from "./reelsai.ts";
 import { registerTextRoutes } from "./text.ts";
@@ -39,24 +44,34 @@ const settingsSchema = z.object({
   redirectUri: z.url().optional(),
 });
 
-const publishSchema = z.object({
-  request: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("image"), imageUrl: z.url(), caption: z.string().max(2200) }),
-    z.object({
-      kind: z.literal("reel"),
-      videoFile: z.string().min(1),
-      caption: z.string().max(2200),
-      shareToFeed: z.boolean(),
-      trial: z.enum(["MANUAL", "SS_PERFORMANCE"]).nullable().default(null),
-    }),
-    z.object({
-      kind: z.literal("carousel"),
-      caption: z.string().max(2200),
-      items: z.array(z.object({ kind: z.enum(["image", "video"]), url: z.url() })).min(2).max(10),
-    }),
-  ]),
-  dueAt: z.iso.datetime({ offset: true }).optional(),
-});
+/** Instagram usernames: letters, digits, dots and underscores, without the @. */
+const collaborators = z.array(z.string().regex(/^[A-Za-z0-9._]{1,30}$/, "Имя соавтора — как в Instagram, без @")).max(3, "Не больше трёх соавторов").optional();
+
+const publishSchema = z
+  .object({
+    request: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("image"), imageUrl: z.url(), caption: z.string().max(2200), collaborators }),
+      z.object({
+        kind: z.literal("reel"),
+        videoFile: z.string().min(1),
+        caption: z.string().max(2200),
+        shareToFeed: z.boolean(),
+        trial: z.enum(["MANUAL", "SS_PERFORMANCE"]).nullable().default(null),
+        coverMs: z.number().int().min(0).optional(),
+        collaborators,
+      }),
+      z.object({
+        kind: z.literal("carousel"),
+        caption: z.string().max(2200),
+        items: z.array(z.object({ kind: z.enum(["image", "video"]), url: z.url() })).min(2).max(10),
+        collaborators,
+      }),
+    ]),
+    dueAt: z.iso.datetime({ offset: true }).optional(),
+  })
+  .refine((b) => !(b.request.kind === "reel" && b.request.trial && b.request.collaborators?.length), {
+    message: "У trial-рилса не бывает соавторов: его видят только те, кто на вас не подписан",
+  });
 
 const runSchema = z.object({
   skill: z.enum(SKILL_IDS),
@@ -201,7 +216,8 @@ export function createApp(ctx: Context): express.Express {
       source.accountDaily("follower_count", DAYS, ctx.now()).catch(() => []),
       source.accountDaily("reach", DAYS, ctx.now()).catch(() => []),
     ]);
-    ctx.store.recordFollowers(ctx.now().toISOString().slice(0, 10), profile.followers);
+    // The demo's made-up count would end up in the real account's history.
+    if (source.live) ctx.store.recordFollowers(ctx.now().toISOString().slice(0, 10), profile.followers);
     const insights = await ctx.insights(posts);
     res.json({
       live: source.live,
@@ -262,13 +278,6 @@ export function createApp(ctx: Context): express.Express {
     res.json(await ctx.source().comments(req.params.id));
   });
 
-  app.get("/api/comments/recent", async (_req, res) => {
-    const source = ctx.source();
-    const posts = await source.posts(10);
-    const threads = await Promise.all(posts.map(async (post) => (await source.comments(post.id)).map((comment) => ({ comment, post }))));
-    res.json(threads.flat().sort((a, b) => b.comment.postedAt.getTime() - a.comment.postedAt.getTime()));
-  });
-
   app.post("/api/comments/:id/reply", async (req, res) => {
     const { text } = z.object({ text: z.string().trim().min(1).max(2200) }).parse(req.body);
     res.json({ id: await ctx.source().reply(req.params.id, text) });
@@ -296,6 +305,11 @@ export function createApp(ctx: Context): express.Express {
     res.json(ctx.scheduler.get(id));
   });
 
+  registerCheckRoutes(app, ctx);
+  registerCoverRoutes(app, ctx);
+  registerCollabRoutes(app, ctx);
+  registerInboxRoutes(app, ctx);
+  registerLedgerRoutes(app, ctx);
   registerTrialRoutes(app, ctx);
   registerVariantRoutes(app, ctx, upload);
   registerTextRoutes(app, ctx);

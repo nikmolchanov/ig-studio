@@ -218,3 +218,96 @@ describe("GET /api/analytics/:tab", () => {
     expect(body.slots[0]).toMatchObject({ weekday: expect.any(Number), hour: expect.any(Number), score: expect.any(Number) });
   });
 });
+
+describe("GET /api/analytics/profile", () => {
+  it("lines up reach, visits, follows and the link against the period before", async () => {
+    const { app } = setup();
+    const sums = vi.spyOn(DemoSource.prototype, "accountSum");
+    const { body } = await request(app).get("/api/analytics/profile?days=7").expect(200);
+    expect(body.steps.map((s: { key: string }) => s.key)).toEqual(["reach", "visits", "follows", "linkTaps"]);
+    expect(body.current.visits).toBeGreaterThan(0);
+    expect(body.previous.reach).toBeGreaterThan(0);
+    expect(body.current.follows).toBeGreaterThan(0);
+    // This week, then the week before it.
+    const asked = sums.mock.calls.filter(([m]) => m === "profile_views").map(([, since, until]) => [since.toISOString().slice(0, 10), until.toISOString().slice(0, 10)]);
+    expect(asked).toEqual([["2026-10-20", "2026-10-27"], ["2026-10-13", "2026-10-20"]]);
+    expect(body.findings.length).toBeGreaterThan(0);
+    expect(body.profile.username).toBe("demo.creator");
+    expect(body.pinned).toHaveLength(3);
+    expect(body.pinned[0].multiple).toBeGreaterThanOrEqual(body.pinned[2].multiple);
+    expect(body.grid).toHaveLength(12);
+    expect(body.grid[0]).toMatchObject({ id: "demo-1", permalink: expect.any(String), queued: false });
+  });
+
+  it("shows what the app will post next on top of the grid, latest first, and keeps trial reels and failures off it", async () => {
+    const { app, ctx } = setup();
+    const reel = (caption: string, trial: "MANUAL" | null = null) => ({ kind: "reel" as const, videoFile: "/x.mp4", caption, shareToFeed: true, trial });
+    ctx.scheduler.schedule(reel("Sooner"), new Date("2026-10-28T18:00:00Z"));
+    ctx.scheduler.schedule(reel("Later"), new Date("2026-10-30T18:00:00Z"));
+    ctx.scheduler.schedule(reel("Trial", "MANUAL"), new Date("2026-10-29T18:00:00Z"));
+    ctx.store.markFailed(ctx.scheduler.schedule(reel("Failed"), new Date("2026-10-29T18:00:00Z")), "refused");
+    const { grid } = (await request(app).get("/api/analytics/profile").expect(200)).body;
+    expect(grid.filter((g: { queued: boolean }) => g.queued).map((g: { caption: string }) => g.caption)).toEqual(["Later", "Sooner"]);
+    expect(grid[2]).toMatchObject({ queued: false, id: "demo-1" });
+  });
+
+  it("keeps a post's zero multiple, and pins no trial reel", async () => {
+    const { app } = setup();
+    // demo-1 has no views; demo-2, a trial reel, has the most.
+    vi.spyOn(DemoSource.prototype, "postInsights").mockImplementation(async (id: string) => ({ views: id === "demo-1" ? 0 : id === "demo-2" ? 1e6 : 1000 + id.length }));
+    const { body } = await request(app).get("/api/analytics/profile").expect(200);
+    expect(body.grid[0]).toMatchObject({ id: "demo-1", multiple: 0 });
+    expect(body.pinned.map((r: { post: { id: string } }) => r.post.id)).not.toContain("demo-2");
+  });
+
+  it("reads follows and unfollows Instagram has no numbers for as zero", async () => {
+    const { app } = setup();
+    vi.spyOn(DemoSource.prototype, "accountTotal").mockResolvedValue({});
+    expect((await request(app).get("/api/analytics/profile").expect(200)).body.current).toMatchObject({ follows: 0, unfollows: 0 });
+  });
+
+  it("counts a version of the profile from its first full day, zeros included", async () => {
+    const { app, ctx } = setup();
+    const me = await ctx.source().profile();
+    ctx.store.recordProfile(me, new Date(now.getTime() - DAY_MS));
+    vi.spyOn(DemoSource.prototype, "accountSum").mockResolvedValue(0);
+    const { body } = await request(app).get("/api/analytics/profile").expect(200);
+    expect(body.versions[0]).toMatchObject({ days: 1, visits: 0, follows: expect.any(Number) });
+  });
+
+  it("takes at most 30 days, the most Instagram totals at once", async () => {
+    const { app } = setup();
+    const sums = vi.spyOn(DemoSource.prototype, "accountSum");
+    expect((await request(app).get("/api/analytics/profile?days=90").expect(200)).body.range).toBe(90);
+    const [, since, until] = sums.mock.calls[0]!;
+    expect((until.getTime() - since.getTime()) / DAY_MS).toBe(30);
+  });
+
+  it("leaves out a number Instagram refuses", async () => {
+    const { app } = setup();
+    vi.spyOn(DemoSource.prototype, "accountSum").mockRejectedValue(new Error("no"));
+    vi.spyOn(DemoSource.prototype, "accountTotal").mockRejectedValue(new Error("no"));
+    const { body } = await request(app).get("/api/analytics/profile").expect(200);
+    expect(body.current).toEqual({ reach: null, visits: null, follows: null, unfollows: null, linkTaps: null });
+    expect(body.findings).toEqual([]);
+  });
+
+  it("keeps the versions of a live profile and what each brought", async () => {
+    const { app, ctx } = setup();
+    (ctx.source() as { live: boolean }).live = true;
+    const me = await ctx.source().profile();
+    ctx.store.recordProfile({ name: me.name, biography: "Старая шапка", website: me.website }, new Date(now.getTime() - 10 * DAY_MS));
+    await request(app).get("/api/analytics/profile").expect(200);
+    const { body } = await request(app).get("/api/analytics/profile").expect(200);
+    expect(ctx.store.profileVersions()).toHaveLength(2);
+    expect(body.versions[0]).toMatchObject({ biography: "Старая шапка", days: 10, visits: expect.any(Number), follows: expect.any(Number) });
+    // The current version is not a day old: nothing to count yet.
+    expect(body.versions[1]).toEqual({ name: "Демо-аккаунт", biography: me.biography, website: "https://example.com", since: now.toISOString(), days: 0, visits: null, follows: null });
+  });
+
+  it("does not keep the demo's profile", async () => {
+    const { app, ctx } = setup();
+    await request(app).get("/api/analytics/profile").expect(200);
+    expect(ctx.store.profileVersions()).toEqual([]);
+  });
+});

@@ -1,4 +1,5 @@
 // Instagram responses are parsed here, once, where they enter the app.
+import type { Thread } from "../domain/inbox.ts";
 import { z } from "zod";
 import type { Breakdown, Comment, DailyValue, Post, PostInsights, Profile } from "../domain/types.ts";
 
@@ -140,6 +141,11 @@ export function parseBreakdown(raw: unknown): Breakdown {
   return Object.fromEntries(results.map((r) => [r.dimension_values[0]!, r.value]));
 }
 
+/** A total_value insight taken whole; none counts as zero. */
+export function parseTotal(raw: unknown): number {
+  return insightsSchema.parse(raw).data[0]?.total_value?.value ?? 0;
+}
+
 export function parseDaily(raw: unknown): DailyValue[] {
   const [metric] = insightsSchema.parse(raw).data;
   return (metric?.values ?? [])
@@ -171,11 +177,14 @@ export function parseComment(raw: unknown, postId: string): Comment {
 export const sentSchema = z.object({ recipient_id: z.union([z.string(), z.number()]).transform(String) });
 export const followSchema = z.object({ is_user_follow_business: z.boolean().optional() });
 
+const personSchema = z.object({ id: z.string(), username: z.string().optional() });
 const conversationsSchema = z.object({
   data: z.array(
     z.object({
+      id: z.string().default(""),
+      participants: z.object({ data: z.array(personSchema) }).default({ data: [] }),
       messages: z
-        .object({ data: z.array(z.object({ id: z.string(), created_time: z.string(), from: z.object({ id: z.string() }), message: z.string().default("") })) })
+        .object({ data: z.array(z.object({ id: z.string(), created_time: z.string(), from: personSchema, message: z.string().default("") })) })
         .default({ data: [] }),
     }),
   ),
@@ -184,6 +193,19 @@ const conversationsSchema = z.object({
 /** Every message of every conversation, as who wrote what when. */
 export function parseConversations(raw: unknown): { id: string; userId: string; text: string; at: Date }[] {
   return conversationsSchema.parse(raw).data.flatMap((c) => c.messages.data.map((m) => ({ id: m.id, userId: m.from.id, text: m.message, at: new Date(m.created_time) })));
+}
+
+/** Each conversation as a thread with the other person; the account's own messages are marked. */
+export function parseThreads(raw: unknown, ownId: string): Thread[] {
+  return conversationsSchema.parse(raw).data.map((c) => {
+    const other = c.participants.data.find((p) => p.id !== ownId) ?? c.messages.data.map((m) => m.from).find((f) => f.id !== ownId);
+    return {
+      id: c.id,
+      userId: other?.id ?? "",
+      username: other?.username ?? "",
+      messages: c.messages.data.map((m) => ({ id: m.id, text: m.message, at: new Date(m.created_time), mine: m.from.id === ownId })),
+    };
+  });
 }
 
 export const idSchema = z.object({ id: z.union([z.string(), z.number()]).transform(String) });

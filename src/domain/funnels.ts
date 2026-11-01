@@ -85,22 +85,7 @@ export interface Step {
   send: Outgoing[];
 }
 
-/** Lower case, ё as е, words only: "Гайд!!" and "гайд" are the same word. */
-const words = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .replaceAll("ё", "е")
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-
-/** Whether any keyword appears in the text as whole words, a phrase as consecutive words. */
-export function matches(text: string, keywords: string[]): boolean {
-  const said = ` ${words(text).join(" ")} `;
-  return keywords.some((k) => {
-    const phrase = words(k).join(" ");
-    return phrase !== "" && said.includes(` ${phrase} `);
-  });
-}
+export { matches } from "./words.ts";
 
 export function fill(template: string, vars: { username: string; link: string }): string {
   return template.replaceAll("{username}", vars.username).replaceAll("{link}", vars.link);
