@@ -1,5 +1,5 @@
 // Video work through command line tools: ffprobe, ffmpeg, a small Swift text renderer and whisper.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Frame } from "../domain/reelsai.ts";
@@ -107,8 +107,10 @@ export class Media {
     await this.exec(this.tools.textBinary, [out, String(width), String(size), style, text]);
   }
 
+  /** Compiles the text renderer when it is missing or older than its source, so a change to the source takes effect. */
   private async ensureTextTool(): Promise<void> {
-    if (existsSync(this.tools.textBinary)) return;
+    const { textSource, textBinary } = this.tools;
+    if (existsSync(textBinary) && statSync(textBinary).mtimeMs >= statSync(textSource).mtimeMs) return;
     mkdirSync(dirname(this.tools.textBinary), { recursive: true });
     await this.exec(this.tools.swiftc, ["-O", this.tools.textSource, "-o", this.tools.textBinary]);
   }

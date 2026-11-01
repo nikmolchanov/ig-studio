@@ -77,12 +77,19 @@ describe("text events", () => {
     const notes = ["[Music]", " (музыка) ", "♪ ♪", "[MUSIC PLAYING]", "*music*", "♪"].map((text, i) => ({ start: i, end: i + 1, text }));
     expect(captionEvents([...notes, { start: 9, end: 10, text: "Да [смеётся]" }])).toEqual([{ start: 9, end: 10, text: "Да [смеётся]", style: "caption" }]);
   });
+  it("leaves the full stop off the end of a line on screen, but not an ellipsis or a question", () => {
+    const lines = ["Это Сальина.", " Т.е. вулкан . ", "Ну...", "Правда?", "."].map((text, i) => ({ start: i, end: i + 1, text }));
+    expect(captionEvents(lines).map((e) => e.text)).toEqual(["Это Сальина", "Т.е. вулкан", "Ну...", "Правда?"]);
+  });
 
   it("makes a title from the caption's first sentence for a reel without speech", () => {
-    expect(titleEvent("This island is not on your Italy list. It is a ferry ride away.\n\n#salina", 20)).toEqual({ start: 0, end: 3, text: "This island is not on your Italy list.", style: "title" });
+    expect(titleEvent("This island is not on your Italy list. It is a ferry ride away.\n\n#salina", 20)).toEqual({ start: 0, end: 3, text: "This island is not on your Italy list", style: "title" });
     expect(titleEvent("Short", 2)).toEqual({ start: 0, end: 2, text: "Short", style: "title" });
     expect(titleEvent("A".repeat(100), 20)?.text).toBe(`${"A".repeat(69)}…`);
     expect(titleEvent("B".repeat(70), 20)?.text).toBe("B".repeat(70));
+    // The full stop does not count towards the length, as it is not shown.
+    expect(titleEvent(`${"C".repeat(70)}.`, 20)?.text).toBe("C".repeat(70));
+    expect(titleEvent("Why go? Because.", 20)?.text).toBe("Why go?");
     expect(titleEvent("   \n#tag", 20)).toBeNull();
   });
 });
@@ -105,7 +112,7 @@ describe("subtitlePlan", () => {
   });
   it("puts the caption's first sentence on screen when there is no speech, and says why", () => {
     const music = [{ start: 0, end: 16, text: "[Music]" }];
-    expect(subtitlePlan(music, caption, 20, tools)).toEqual({ events: [{ start: 0, end: 3, text: "Island of fire.", style: "title" }], note: "Речи нет — на экран вынесен текст-хук из подписи" });
+    expect(subtitlePlan(music, caption, 20, tools)).toEqual({ events: [{ start: 0, end: 3, text: "Island of fire", style: "title" }], note: "Речи нет — на экран вынесен текст-хук из подписи" });
     expect(subtitlePlan(null, caption, 20, { canTranscribe: true, hasAudio: false }).note).toBe("Речи нет — на экран вынесен текст-хук из подписи");
     expect(subtitlePlan(null, caption, 20, { canTranscribe: false, hasAudio: true }).note).toBe("Распознавание речи не установлено — на экран вынесен текст-хук из подписи");
   });

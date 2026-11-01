@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -88,6 +88,26 @@ describe("Media", () => {
       [join(own, "data", "tools", "render-text"), [join(own, "t1.png"), "720", "39", "caption", "Пока"]],
     ]);
     expect(existsSync(join(own, "data", "tools", "render-text"))).toBe(true);
+  });
+
+  it("rebuilds the text tool when its source changed after the last build", async () => {
+    const own = mkdtempSync(join(tmpdir(), "ig-text-"));
+    const [source, binary] = [join(own, "render-text.swift"), join(own, "render-text")];
+    writeFileSync(source, "// v2");
+    writeFileSync(binary, "bin");
+    const at = (file: string, time: number) => utimesSync(file, time, time);
+    at(source, 2000);
+    at(binary, 1000);
+    const { exec, calls } = fakeExec();
+    const media = new Media(tools(own, { textSource: source, textBinary: binary }), exec, fetch);
+    await media.textImage("Привет", "title", join(own, "t.png"), 1080);
+    expect(calls.map(([bin]) => bin)).toEqual(["/usr/bin/swiftc", binary]);
+    // A build as new as its source is used as it is.
+    calls.length = 0;
+    at(source, 3000);
+    at(binary, 3000);
+    await media.textImage("Пока", "title", join(own, "t.png"), 1080);
+    expect(calls.map(([bin]) => bin)).toEqual([binary]);
   });
 
   it("measures motion, colour and cuts in one ffmpeg pass", async () => {

@@ -92,16 +92,19 @@ export interface TextEvent {
 /** Whisper marks music and sounds as "[Music]", "(музыка)", "♪ ♪" or "*music*": a whole line of that is not speech. */
 const NOT_SPEECH = /^(?:\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫\s]+)$/u;
 
+/** A line as shown on screen: trimmed, without the full stop at the end (an ellipsis stays). */
+const onScreen = (text: string) => text.replace(/(?<!\.)\.\s*$/, "").trim();
+
 /** Speech recognised in the reel, one event per line. */
 export function captionEvents(segments: { start: number; end: number; text: string }[]): TextEvent[] {
-  return segments.map((s) => ({ ...s, text: s.text.trim(), style: "caption" as const })).filter((s) => s.text && !NOT_SPEECH.test(s.text));
+  return segments.map((s) => ({ ...s, text: onScreen(s.text), style: "caption" as const })).filter((s) => s.text && !NOT_SPEECH.test(s.text));
 }
 
 /** For a reel without speech: the caption's first sentence on screen for the first three seconds. */
 export function titleEvent(caption: string, duration: number): TextEvent | null {
   const line = caption.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#"));
   if (!line) return null;
-  const sentence = line.split(/(?<=[.!?])\s/)[0]!;
+  const sentence = onScreen(line.split(/(?<=[.!?])\s/)[0]!);
   const text = sentence.length > TITLE_MAX ? `${sentence.slice(0, TITLE_MAX - 1)}…` : sentence;
   return { start: 0, end: Math.min(HOOK_SECONDS, duration), text, style: "title" };
 }

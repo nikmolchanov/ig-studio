@@ -13,11 +13,13 @@ let title = style == "title"
 let paragraph = NSMutableParagraphStyle()
 paragraph.alignment = .center
 let shadow = NSShadow()
-shadow.shadowColor = NSColor.black.withAlphaComponent(title ? 0.9 : 0.6)
-shadow.shadowBlurRadius = CGFloat(size * 0.18)
+// A soft, tight shadow: a wide dark halo makes the letters look bolder than they are.
+shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+shadow.shadowBlurRadius = CGFloat(size * 0.1)
 shadow.shadowOffset = NSSize(width: 0, height: -size * 0.04)
 let attributes: [NSAttributedString.Key: Any] = [
-  .font: NSFont.systemFont(ofSize: CGFloat(size), weight: title ? .heavy : .semibold),
+  // Medium, picked by the user over semibold and heavier, which read as too bold over the footage.
+  .font: NSFont.systemFont(ofSize: CGFloat(size), weight: .medium),
   .foregroundColor: NSColor.white,
   .paragraphStyle: paragraph,
   .shadow: shadow,
