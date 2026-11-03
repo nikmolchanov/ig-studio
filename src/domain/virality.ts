@@ -1,7 +1,7 @@
 // Virality and topic trends for the account's own posts. Pure functions; terms are in GLOSSARY.md.
 //
-// Every number is relative to the creator's own normal:
-// a reel is judged against the same account's typical reel, never against raw view counts.
+// Every number is relative to the creator's own normal: a reel is judged against the same account's
+// typical reel, never against raw view counts.
 import { median, performance } from "./metrics.ts";
 import { THRESHOLDS } from "./playbook.ts";
 import { indexTopics } from "./topics.ts";
