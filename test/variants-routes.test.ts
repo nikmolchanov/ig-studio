@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -34,7 +34,10 @@ let clock = now;
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel: null }, transcript = "[]", media: { probe?: string; signals?: string } = {}) {
+/** A minute of a 120 BPM track, quiet until the drop at 30 s. */
+const RHYTHM = { duration: 60, tempo: 120.4, beats: Array.from({ length: 119 }, (_, i) => 0.5 + i / 2), energy: Array.from({ length: 600 }, (_, i) => (i >= 300 ? 0.9 : 0.3)), step: 0.1 };
+
+function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel: null, rhythmPython: null }, transcript = "[]", media: { probe?: string; signals?: string } = {}) {
   clock = now;
   const dir = mkdtempSync(join(tmpdir(), "ig-variants-"));
   const runs: [string, string[]][] = [];
@@ -46,6 +49,7 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
     if (bin === "ffmpeg") writeFileSync(args.at(-1)!, "video");
     if (bin.endsWith("swiftc")) writeFileSync(args[args.indexOf("-o") + 1]!, "bin");
     if (bin.endsWith("render-text")) writeFileSync(args[0]!, "png");
+    if (bin === tools.rhythmPython) return { stdout: `${JSON.stringify(RHYTHM)}\n`, stderr: "" };
     return { stdout: bin === tools.whisperPython ? transcript : "", stderr: "" };
   };
   const spawn: Spawn = (_bin, args, opts) => {
@@ -78,13 +82,13 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
 }
 
 type Row = { id: number; status: string; file: string | null; note: string; error: string | null; sourceId: string; kind: string };
-const list = async (app: ReturnType<typeof setup>["app"]) => (await request(app).get("/api/variants").expect(200)).body as { variants: Row[]; candidates: { id: string; multiple: number | null; sourceReady: boolean; suggestions: { kind: string }[]; used: boolean; rotated: boolean }[]; audio: string[]; tools: { transcribe: boolean }; skipWords: string[] };
+const list = async (app: ReturnType<typeof setup>["app"]) => (await request(app).get("/api/variants").expect(200)).body as { variants: Row[]; candidates: { id: string; multiple: number | null; sourceReady: boolean; suggestions: { kind: string }[]; used: boolean; rotated: boolean }[]; audio: string[]; tools: { transcribe: boolean; rhythm: boolean }; skipWords: string[] };
 
 describe("variant candidates", () => {
   it("lists mature grid reels with suggestions and whether their video is at hand", async () => {
     const { app, giveSource } = setup();
     const body = await list(app);
-    expect(body.tools).toEqual({ transcribe: false });
+    expect(body.tools).toEqual({ transcribe: false, rhythm: false });
     expect(body.audio).toEqual([]);
     expect(body.candidates.length).toBeGreaterThan(5);
     const ids = body.candidates.map((c) => c.id);
@@ -227,8 +231,52 @@ describe("making variants", () => {
     await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["audio"], audio: "../voice.md" }).expect(400);
     await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["audio"], audio: "Summer_Song.mp3" }).expect(200);
     await idle();
-    expect((await list(app)).variants[0]).toMatchObject({ status: "ready", note: "Звук: Summer_Song.mp3" });
-    expect(runs.some(([bin, args]) => bin === "ffmpeg" && args.includes(join(dir, "audio", "Summer_Song.mp3")))).toBe(true);
+    expect((await list(app)).variants[0]).toMatchObject({ status: "ready", note: "Звук: Summer_Song.mp3 с начала — ритм не измерен (librosa не установлена)" });
+    expect(runs.some(([bin, args]) => bin === "ffmpeg" && args.includes(join(dir, "audio", "Summer_Song.mp3")) && args.join(" ").includes("atrim=0:20,"))).toBe(true);
+  });
+
+  it("starts a new track on the drop, with the reel's cuts on beats, measuring each track once", async () => {
+    const { app, dir, runs, idle, giveSource } = setup({ whisperPython: null, whisperModel: null, rhythmPython: "/librosa/python" });
+    await giveSource("demo-4");
+    await request(app).post("/api/audio").attach("file", Buffer.from("mp3"), "drop.mp3").expect(200);
+    expect((await list(app)).tools.rhythm).toBe(true);
+    await request(app).post("/api/variants").send({ sourceId: "demo-4", kinds: ["audio"], audio: "drop.mp3" }).expect(200);
+    await idle();
+    // The 20-second reel cuts at 6 and 12 s; every half second is a beat, so both land on one from any beat.
+    expect((await list(app)).variants[0]).toMatchObject({ status: "ready", note: "Звук: drop.mp3 с 0:30, 120 BPM, в долю 2 из 2 склеек" });
+    expect(runs.some(([bin, args]) => bin === "ffmpeg" && args.join(" ").includes("[1:a]atrim=30:50,"))).toBe(true);
+    // The library shows the tempo and where its strongest 15 seconds begin, from the same measurement.
+    expect((await request(app).get("/api/audio/drop.mp3/rhythm").expect(200)).body).toEqual({ tempo: 120, duration: 60, best: 30 });
+    expect(runs.filter(([bin]) => bin === "/librosa/python")).toHaveLength(1);
+    expect(runs.find(([bin]) => bin === "/librosa/python")![1][2]).toMatch(/track\.wav$/);
+    expect(existsSync(join(dir, "work"))).toBe(true);
+    expect(readdirSync(join(dir, "work"))).toEqual([]);
+  });
+
+  it("measures a track again once it was replaced, and knows nothing of tracks not in the library", async () => {
+    const { app, dir, runs } = setup({ whisperPython: null, whisperModel: null, rhythmPython: "/librosa/python" });
+    await request(app).post("/api/audio").attach("file", Buffer.from("mp3"), "drop.mp3").expect(200);
+    await request(app).get("/api/audio/drop.mp3/rhythm").expect(200);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(join(dir, "audio", "drop.mp3"), later, later);
+    await request(app).get("/api/audio/drop.mp3/rhythm").expect(200);
+    expect(runs.filter(([bin]) => bin === "/librosa/python")).toHaveLength(2);
+    // The same moment for track and measurement still counts as measured after the track.
+    const same = new Date(Date.now() + 120_000);
+    utimesSync(join(dir, "audio", "drop.mp3"), same, same);
+    utimesSync(join(dir, "audio", ".rhythm", "drop.mp3.json"), same, same);
+    await request(app).get("/api/audio/drop.mp3/rhythm").expect(200);
+    expect(runs.filter(([bin]) => bin === "/librosa/python")).toHaveLength(2);
+    await request(app).get("/api/audio/nope.mp3/rhythm").expect(400);
+    writeFileSync(join(dir, "audio", ".hidden.mp3"), "");
+    await request(app).get("/api/audio/.hidden.mp3/rhythm").expect(400);
+    await request(app).get("/api/audio/..%2Fvoice.md/rhythm").expect(400);
+  });
+
+  it("says when librosa is not installed instead of a rhythm", async () => {
+    const { app } = setup();
+    await request(app).post("/api/audio").attach("file", Buffer.from("mp3"), "drop.mp3").expect(200);
+    expect((await request(app).get("/api/audio/drop.mp3/rhythm").expect(200)).body).toBeNull();
   });
 
   it("rejects an empty or unknown kind", async () => {

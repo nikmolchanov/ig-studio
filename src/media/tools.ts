@@ -1,7 +1,8 @@
-// Where the media tools are: ffmpeg from PATH, Apple's swiftc, and whisper from ~/.local/share/ig-tools when installed.
+// Where the media tools are: ffmpeg from PATH, Apple's swiftc, and whisper and librosa from ~/.local/share/ig-tools when installed.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { LOSSLESSCUT_APP } from "./losslesscut.ts";
 import type { MediaTools } from "./media.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -19,6 +20,9 @@ export function mediaTools(dataDir: string, over: Partial<MediaTools> = {}): Med
     whisperPython: ifExists(join(IG_TOOLS, "whisper-venv/bin/python")),
     whisperModel: ifExists(join(IG_TOOLS, "models/ggml-base.bin")),
     transcribeScript: join(ROOT, "scripts/transcribe.py"),
+    rhythmPython: ifExists(join(IG_TOOLS, "librosa-venv/bin/python")),
+    rhythmScript: join(ROOT, "scripts/rhythm.py"),
+    losslessCut: ifExists(LOSSLESSCUT_APP),
     ...over,
   };
 }

@@ -631,19 +631,13 @@ function checksBox(planned) {
  * Uploads the picked video at once and cuts frames from it; a click picks the reel's cover. The upload
  * is kept, so publishing does not send the file again. picked() gives { name, coverMs } or null.
  */
+/** The reel's video, uploaded on choosing it (or already uploaded, from the cutting page), and its cover frame. */
 function coverPicker(fileInput) {
   const box = h("div", { class: "stack-sm" });
   let picked = null;
-  fileInput.addEventListener("change", async () => {
-    picked = null;
-    const file = fileInput.files[0];
-    if (!file) return box.replaceChildren();
-    box.replaceChildren(h("span", { class: "muted small" }, "Загружаю видео и нарезаю кадры для обложки…"));
+  async function use(name) {
+    picked = { name, coverMs: undefined };
     try {
-      const form = new FormData();
-      form.append("file", file);
-      const { name } = await api("/api/uploads", { method: "POST", body: form });
-      picked = { name, coverMs: undefined };
       const { frames } = await api("/api/covers", { method: "POST", body: { videoFile: name } });
       const tiles = frames.map((f) => h("button", { class: "cover-frame", type: "button", title: `${(f.ms / 1000).toFixed(1)} с`, onclick: () => {
         picked.coverMs = f.ms;
@@ -654,8 +648,21 @@ function coverPicker(fileInput) {
     } catch (e) {
       box.replaceChildren(errorBox(e));
     }
+  }
+  fileInput.addEventListener("change", async () => {
+    picked = null;
+    const file = fileInput.files[0];
+    if (!file) return box.replaceChildren();
+    box.replaceChildren(h("span", { class: "muted small" }, "Загружаю видео и нарезаю кадры для обложки…"));
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      await use((await api("/api/uploads", { method: "POST", body: form })).name);
+    } catch (e) {
+      box.replaceChildren(errorBox(e));
+    }
   });
-  return { box, picked: () => picked };
+  return { box, picked: () => picked, use };
 }
 
 /** Suggestions for the co-author field: partners who agreed first, from the Profile tab's list. */
@@ -674,7 +681,7 @@ const collaboratorNames = (text) => text.split(/[\s,]+/).map((n) => n.replace(/^
 /** The line a confirmation adds when the checks found something. */
 const warningsLine = (warnings) => (warnings.length ? `\n\nЗамечаний проверки: ${warnings.length} — они показаны под подписью. Всё равно продолжить?` : "");
 
-async function publishPage() {
+async function publishPage(uploaded) {
   const settings = await api("/api/settings");
   const kind = h("select", {}, h("option", { value: "reel" }, "Рилс из файла"), h("option", { value: "image" }, "Фото по ссылке"), h("option", { value: "carousel" }, "Карусель по ссылкам"));
   const file = h("input", { type: "file", accept: "video/mp4,video/quicktime" });
@@ -691,7 +698,10 @@ async function publishPage() {
   for (const [field, event] of [[caption, "input"], [dueAt, "change"], [kind, "change"]]) field.addEventListener(event, checks.later);
   checks.check();
 
-  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), file, cover.box, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"), h("div", { class: "muted small" }, "Если выключить, рилс будет виден только во вкладке Reels вашего профиля."));
+  // From the cutting page: the piece is already in the uploads; choosing a file replaces it.
+  if (uploaded) cover.use(uploaded);
+  const fromCut = uploaded ? h("div", { class: "small" }, "Видео из нарезки: ", h("a", { href: `/media/${encodeURIComponent(uploaded)}`, target: "_blank" }, uploaded), h("span", { class: "muted" }, " — можно заменить файлом ниже")) : null;
+  const reelBox = h("div", { class: "stack" }, h("label", {}, "Видео"), fromCut, file, cover.box, h("label", { class: "inline" }, shareToFeed, "Показывать также в ленте"), h("div", { class: "muted small" }, "Если выключить, рилс будет виден только во вкладке Reels вашего профиля."));
   const imageBox = h("div", { class: "stack" }, h("label", {}, "Ссылка на изображение"), imageUrl,
     settings.publicBaseUrl ? h("div", {}, h("label", {}, "…или загрузить файл (будет доступен по вашему публичному адресу)"), imageFile) : h("p", { class: "muted small" }, "Instagram скачивает фото по публичной ссылке. Чтобы загружать файлы с компьютера, укажите публичный адрес приложения в настройках (например, через туннель)."));
   const carouselBox = h("div", { class: "stack" }, h("label", {}, "Элементы карусели"), items);
@@ -713,7 +723,7 @@ async function publishPage() {
     const text = caption.value;
     const collaborators = collaboratorNames(coAuthors.value);
     if (kind.value === "reel") {
-      if (!file.files[0]) throw new Error("Выберите видео");
+      if (!file.files[0] && !cover.picked()) throw new Error("Выберите видео");
       const ready = cover.picked();
       const name = ready?.name ?? (await upload(file)).name;
       return { kind: "reel", videoFile: name, caption: text, shareToFeed: shareToFeed.checked, coverMs: ready?.coverMs, collaborators };
@@ -1772,7 +1782,7 @@ const VARIANT_LABELS = { hook: "Новый хук", pacing: "Темп", audio: "
 const VARIANT_HINTS = {
   hook: "Перемонтируем начало: самый сильный момент ставим в первые 3 секунды. Момент выбирает Claude по кадрам.",
   pacing: "Ускорим ролик на 15%, чтобы до конца досматривали чаще.",
-  audio: "Подложим трек из вашей библиотеки вместо исходного звука.",
+  audio: "Подложим трек из вашей библиотеки вместо исходного звука. Начало трека выберет librosa по ритму: на кульминации и так, чтобы склейки ролика попадали в долю.",
   subtitle: "Субтитры по речи; если речи нет — первая фраза подписи на экране в первые 3 секунды. На повёрнутой картинке текст поворачивается вместе с ней.",
   reshare: "Тот же ролик, уменьшенный на размытом фоне: Instagram не примет его за дубликат.",
 };
@@ -1795,6 +1805,23 @@ function uploadInput(label, accept, path, done) {
     }
   });
   return h("span", {}, button, input);
+}
+
+/** A library track, with its tempo and where its strongest 15 seconds begin, once librosa has listened to it. */
+function trackTag(name, measured) {
+  const rhythm = h("span", { class: "muted" }, measured ? " · слушаю ритм…" : "");
+  const tag = h("span", { class: "tag" }, name, rhythm);
+  if (measured) {
+    api(`/api/audio/${encodeURIComponent(name)}/rhythm`)
+      .then((r) => {
+        rhythm.textContent = r ? ` · ${r.tempo} BPM · сильнее всего с ${clock(r.best * 1000)}` : "";
+      })
+      .catch((e) => {
+        rhythm.textContent = " · ритм не измерен";
+        tag.title = e.message;
+      });
+  }
+  return tag;
 }
 
 function variantSettings(data, refresh) {
@@ -1828,9 +1855,10 @@ function variantSettings(data, refresh) {
       h("div", { class: "stack-sm" }, h("label", {}, "Не трогать рилсы со словами в подписи"), h("div", { class: "row" }, h("div", { style: "flex:1;min-width:160px" }, words), h("button", { onclick: saveWords }, "Сохранить")))),
     h("div", { class: "stack-sm" },
       h("label", {}, "Мои треки для «Нового звука»"),
-      h("div", { class: "examples" }, data.audio.map((a) => h("span", { class: "tag" }, a)), uploadInput("+ Добавить трек", "audio/*", "/api/audio", refresh)),
-      h("div", { class: "muted small" }, "Музыку из библиотеки Instagram через API подложить нельзя, поэтому трек нужен файлом: свой или с правом на использование.")),
+      h("div", { class: "examples" }, data.audio.map((a) => trackTag(a, data.tools.rhythm)), uploadInput("+ Добавить трек", "audio/*", "/api/audio", refresh)),
+      h("div", { class: "muted small" }, "Музыку из библиотеки Instagram через API подложить нельзя, поэтому трек нужен файлом: свой или с правом на использование. «Сильнее всего с 0:42» — это же начало можно выбрать в Instagram, если добавляете музыку с телефона.")),
     data.tools.transcribe ? null : h("p", { class: "muted small" }, "Распознавание речи не установлено: «Субтитры» вынесут на экран первую фразу подписи."),
+    data.tools.rhythm ? null : h("p", { class: "muted small" }, "librosa не установлена: «Новый звук» пойдёт с начала трека, без подбора по ритму."),
   );
 }
 
@@ -3025,7 +3053,209 @@ async function profilePage() {
     controls, body);
 }
 
-const PAGES = { overview: overviewPage, analytics: analyticsPage, profile: profilePage, post: postPage, inbox: inboxPage, funnels: funnelsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: inboxPage, publish: publishPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
+// ---------- cutting footage: LosslessCut's way here, or in LosslessCut itself ----------
+
+const seconds = (t) => `${t.toFixed(1).replace(".", ",")} с`;
+const fileSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1).replace(".", ",")} ГБ` : `${Math.max(1, Math.round(bytes / 1e6))} МБ`);
+const toPost = (name) => h("a", { href: `#/publish/${encodeURIComponent(name)}` }, "в новый пост →");
+const LC_STATES = {
+  waiting: "LosslessCut открыт с отмеченными кусками. Поправьте их и нажмите в нём Export — готовые файлы сами появятся здесь.",
+  unlinked: "LosslessCut уже был открыт без связи с приложением: видео в нём открылось, но о готовых файлах он не сообщит. После экспорта нажмите «Забрать готовое» — или закройте LosslessCut и откройте видео отсюда снова.",
+  done: "Файлы из LosslessCut — в загрузках:",
+};
+
+function footageFolders(folders, refresh) {
+  const input = h("input", { placeholder: "~/Documents/djimini3pro или /Volumes/TOSHIBA EXT/drone" });
+  const save = async (list, button) => {
+    const done = busy(button, "…");
+    try {
+      await api("/api/cuts/folders", { method: "PUT", body: { folders: list } });
+      await refresh();
+    } catch (e) {
+      alert(e.message);
+      done();
+    }
+  };
+  const remove = (f) => h("button", { class: "chip-button", title: "Убрать папку из списка (файлы в ней не трогаются)", onclick: (e) => save(folders.filter((x) => x !== f), e.target) }, "×");
+  return card(
+    "Папки с исходниками",
+    "отсюда берутся длинные ролики; сами файлы только читаются",
+    folders.length ? h("div", { class: "examples" }, folders.map((f) => h("span", { class: "tag" }, f, " ", remove(f)))) : null,
+    h("div", { class: "row" }, h("div", { style: "flex:1;min-width:200px" }, input), h("button", { onclick: (e) => input.value.trim() && save([...folders, input.value.trim()], e.target) }, "Добавить папку")),
+    note("Видео из загрузок приложения видны всегда. Вложенные папки вроде 100MEDIA просматриваются сами."),
+  );
+}
+
+function clipPicker(files, onPick) {
+  const groups = new Map();
+  for (const f of files) groups.set(f.folder, [...(groups.get(f.folder) ?? []), f]);
+  const select = h("select", {},
+    h("option", { value: "" }, files.length ? "— выберите видео —" : "Видео нет: добавьте папку или загрузите файл"),
+    [...groups].map(([folder, list]) => h("optgroup", { label: folder }, list.map((f) => h("option", { value: f.path }, `${f.name} · ${fileSize(f.size)}`)))));
+  select.addEventListener("change", () => onPick(files.find((f) => f.path === select.value)));
+  return select;
+}
+
+/** The pieces made; one that Instagram would refuse (4K, say) is material for editing, so it gets no post link. */
+function cutResult({ files, cuts }, misfit) {
+  const shifted = cuts.map((c, i) => [i + 1, c.asked - c.start]).filter(([, d]) => d > 0.05);
+  return h("div", { class: "stack-sm" },
+    h("label", {}, files.length > 1 ? "Готовые куски" : "Готово"),
+    h("ul", {}, files.map((f) => h("li", {}, h("a", { href: f.url, target: "_blank" }, f.name), misfit ? null : [" · ", toPost(f.name)]))),
+    shifted.length ? note(`Без перекодирования кусок начинается с ключевого кадра: ${shifted.map(([n, d]) => `${n}-й на ${seconds(d)} раньше отмеченного`).join(", ")}.`) : null,
+    misfit ? note(`${misfit}. Куски — исходник для монтажа в CapCut или Final Cut: для поста экспортируйте оттуда 1080×1920.`) : null);
+}
+
+function losslessCutPanel(file, segments, misfit) {
+  const line = h("div", { class: "stack-sm small" });
+  let timer = null;
+  const show = (s) => {
+    const text = s.state === "failed" ? s.error : LC_STATES[s.state];
+    line.replaceChildren(
+      text ? h("div", { class: s.state === "failed" ? "bad" : "" }, text) : "",
+      s.state === "done" ? h("ul", {}, s.files.map((f) => h("li", {}, h("a", { href: `/media/${encodeURIComponent(f)}`, target: "_blank" }, f), misfit ? null : [" · ", toPost(f)]))) : "",
+      s.state === "unlinked" ? h("div", {}, h("button", { onclick: collect }, "Забрать готовое")) : "",
+    );
+    clearTimeout(timer);
+    // Asks again while LosslessCut works, until the page is left.
+    if (s.state === "waiting") timer = setTimeout(async () => line.isConnected && show(await api("/api/cuts/losslesscut")), 2000);
+  };
+  async function collect(e) {
+    const done = busy(e.target, "…");
+    try {
+      await api("/api/cuts/losslesscut/collect", { method: "POST" });
+      show(await api("/api/cuts/losslesscut"));
+    } catch (err) {
+      alert(err.message);
+      done();
+    }
+  }
+  const box = h("div", { class: "stack-sm" }, h("label", {}, "LosslessCut"), line);
+  api("/api/cuts/losslesscut").then((s) => {
+    const open = h("button", { disabled: !s.installed, onclick: async (e) => {
+      const done = busy(e.target, "Открываю…");
+      try {
+        await api("/api/cuts/losslesscut", { method: "POST", body: { path: file.path, segments: segments() } });
+        show(await api("/api/cuts/losslesscut"));
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        done();
+      }
+    } }, "Открыть в LosslessCut");
+    const hint = s.installed ? "откроет это видео с отмеченными кусками: точная подгонка, склейка, дорожки — там" : "LosslessCut не установлен — losslesscut.app";
+    box.insertBefore(h("div", { class: "row" }, open, h("span", { class: "muted small" }, hint)), line);
+    show(s);
+  }).catch((e) => line.replaceChildren(errorBox(e)));
+  return box;
+}
+
+async function cutEditor(file) {
+  const info = await api(`/api/cuts/info?path=${encodeURIComponent(file.path)}`);
+  const video = h("video", { src: `/api/cuts/video?path=${encodeURIComponent(file.path)}`, controls: true, preload: "metadata", class: "cut-video" });
+  const playNote = h("div", {});
+  video.addEventListener("error", () => playNote.replaceChildren(note("Браузер не показывает это видео. Отметьте куски по времени — нарезка всё равно сработает — или откройте его в LosslessCut.")));
+  let segments = [];
+  let stopAt = null;
+  video.addEventListener("timeupdate", () => {
+    if (stopAt === null || video.currentTime < stopAt) return;
+    stopAt = null;
+    video.pause();
+  });
+  const now = () => Math.round(video.currentTime * 10) / 10;
+  const rows = h("tbody", {});
+  const timeInput = (seg, key) => {
+    const input = h("input", { type: "number", min: 0, max: info.duration, step: 0.1, value: seg[key], style: "width:84px" });
+    input.addEventListener("change", () => {
+      seg[key] = Number(input.value);
+      draw();
+    });
+    return input;
+  };
+  const set = (seg, key, label, title) => h("button", { class: "chip-button", title, onclick: () => { seg[key] = now(); draw(); } }, label);
+  function segmentRow(seg, i) {
+    const key = info.keyframes.findLast((k) => k <= seg.start + 1e-6) ?? 0;
+    return h("tr", {},
+      h("td", {}, `${i + 1}`),
+      h("td", {}, h("div", { class: "row" }, timeInput(seg, "start"), set(seg, "start", "⇤ сейчас", "Начало — с текущего места в плеере"))),
+      h("td", {}, h("div", { class: "row" }, timeInput(seg, "end"), set(seg, "end", "⇥ сейчас", "Конец — на текущем месте в плеере"))),
+      h("td", { class: "small" }, seconds(Math.max(0, seg.end - seg.start)), seg.start - key > 0.05 ? h("div", { class: "muted" }, `с ключевого кадра на ${seconds(seg.start - key)} раньше`) : null),
+      h("td", {}, h("div", { class: "row" },
+        h("button", { class: "chip-button", title: "Показать кусок", onclick: () => { video.currentTime = seg.start; stopAt = seg.end; video.play(); } }, "▶"),
+        h("button", { class: "chip-button", title: "Убрать кусок", onclick: () => { segments = segments.filter((s) => s !== seg); draw(); } }, "×"))));
+  }
+  function draw() {
+    rows.replaceChildren(...(segments.length ? segments.map(segmentRow) : [h("tr", {}, h("td", { colspan: 5, class: "muted small" }, "Кусков пока нет: добавьте с текущего места в плеере или попросите предложить."))]));
+  }
+  draw();
+  const add = h("button", { onclick: () => { segments.push({ start: now(), end: Math.min(info.duration, now() + 5) }); draw(); } }, "+ Кусок с текущего места");
+  const length = h("select", { style: "width:auto" }, [3, 5, 8, 15].map((n) => h("option", { value: n }, `по ${n} с`)));
+  length.value = "5";
+  const suggest = h("button", { onclick: async (e) => {
+    const done = busy(e.target, "Смотрю видео…");
+    try {
+      segments = (await api("/api/cuts/suggest", { method: "POST", body: { path: file.path, length: Number(length.value), count: 4 } })).segments;
+      draw();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      done();
+    }
+  } }, "Предложить лучшие куски");
+  const merge = h("input", { type: "checkbox" });
+  const result = h("div", {});
+  const cut = h("button", { class: "primary", onclick: async (e) => {
+    const done = busy(e.target, "Режу…");
+    try {
+      result.replaceChildren(cutResult(await api("/api/cuts", { method: "POST", body: { path: file.path, segments, merge: merge.checked } }), info.misfit));
+    } catch (err) {
+      result.replaceChildren(errorBox(err));
+    } finally {
+      done();
+    }
+  } }, "Нарезать без перекодирования");
+  const facts = [seconds(info.duration), `${info.width}×${info.height}`, fileSize(info.size), info.keyInterval ? `ключевой кадр каждые ${seconds(info.keyInterval)}` : null].filter(Boolean).join(" · ");
+  return card(file.name, facts,
+    video, playNote,
+    h("div", { class: "row" }, add, suggest, length),
+    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["№", "Начало, с", "Конец, с", "Длина", ""].map((t) => h("th", {}, t)))), rows)),
+    h("div", { class: "row" }, cut, h("label", { class: "inline small" }, merge, "склеить в один файл")),
+    result,
+    losslessCutPanel(file, () => segments, info.misfit),
+  );
+}
+
+async function cutPage() {
+  const container = h("div", {});
+  const editor = h("div", {});
+  const pick = async (file) => {
+    if (!file) return editor.replaceChildren();
+    editor.replaceChildren(card(file.name, null, note("Читаю видео…")));
+    try {
+      editor.replaceChildren(await cutEditor(file));
+    } catch (e) {
+      editor.replaceChildren(errorBox(e));
+    }
+  };
+  const render = async () => {
+    const data = await api("/api/cuts");
+    container.replaceChildren(
+      pageIntro("cut", "Нарезка", "Длинные ролики с дрона режутся на куски без перекодирования, как в LosslessCut: за секунды и без потери качества. Готовый кусок — сразу в новый пост.", [
+        "Добавьте папку с исходниками — например, копию карты дрона — или загрузите видео.",
+        "Выберите видео и отметьте куски: с текущего места в плеере, по времени или кнопкой «Предложить лучшие куски» — она находит самые цветные и живые отрезки.",
+        "«Нарезать без перекодирования» сохранит куски в загрузки приложения. Кусок начинается с ключевого кадра (у DJI он раз в секунду), поэтому может начаться чуть раньше отмеченного.",
+        "«Открыть в LosslessCut» откроет видео в нём с уже отмеченными кусками. Когда нажмёте Export в LosslessCut, файлы сами вернутся сюда.",
+      ]),
+      footageFolders(data.folders, render),
+      card("Видео", `${data.files.length} в загрузках и папках · новые сверху`, h("div", { class: "row" }, h("div", { style: "flex:1;min-width:220px" }, clipPicker(data.files, pick)), uploadInput("+ Загрузить видео", "video/*", "/api/uploads", render))),
+      editor,
+    );
+  };
+  await render();
+  return container;
+}
+
+const PAGES = { overview: overviewPage, analytics: analyticsPage, profile: profilePage, post: postPage, inbox: inboxPage, funnels: funnelsPage, posts: postsPage, virality: viralityPage, playbook: playbookPage, comments: inboxPage, publish: publishPage, cut: cutPage, schedule: schedulePage, trials: trialsPage, studio: studioPage, voice: voicePage, settings: settingsPage };
 
 function renderAccount(status) {
   const account = document.getElementById("account");

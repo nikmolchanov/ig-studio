@@ -26,6 +26,9 @@ function tools(dir: string, over: Partial<MediaTools> = {}): MediaTools {
     whisperPython: "/venv/python",
     whisperModel: "/models/base.bin",
     transcribeScript: "scripts/transcribe.py",
+    rhythmPython: "/librosa/python",
+    rhythmScript: "scripts/rhythm.py",
+    losslessCut: null,
     ...over,
   };
 }
@@ -73,6 +76,34 @@ describe("Media", () => {
     expect(none.canTranscribe).toBe(false);
     expect(await none.transcribe("in.mp4", dir)).toBeNull();
     expect(new Media(tools(dir, { whisperModel: null }), fakeExec().exec, fetch).canTranscribe).toBe(false);
+  });
+
+  it("measures a track's rhythm with librosa through a WAV, and reports no librosa as null", async () => {
+    const answer = { duration: 20, tempo: 117.5, beats: [1.02, 1.53], energy: [0.5, 1], step: 0.1 };
+    const { exec, calls } = fakeExec({ "/librosa/python": `UserWarning: PySoundFile failed\n${JSON.stringify(answer)}\n` });
+    const media = new Media(tools(dir), exec, fetch);
+    expect(media.canMeasureRhythm).toBe(true);
+    expect(await media.rhythm("track.mp3", dir)).toEqual(answer);
+    expect(calls).toEqual([
+      ["ffmpeg", ["-y", "-i", "track.mp3", "-vn", "-ac", "1", "-ar", "22050", join(dir, "track.wav")]],
+      ["/librosa/python", ["-I", "scripts/rhythm.py", join(dir, "track.wav")]],
+    ]);
+    const none = new Media(tools(dir, { rhythmPython: null }), fakeExec().exec, fetch);
+    expect(none.canMeasureRhythm).toBe(false);
+    expect(await none.rhythm("track.mp3", dir)).toBeNull();
+  });
+
+  it("lists the keyframes from the packets, without decoding", async () => {
+    const { exec, calls } = fakeExec({ ffprobe: "0.000000,K__\n0.033367,___\n1.001000,K__\n" });
+    expect(await new Media(tools(dir), exec, fetch).keyframes("in.mp4")).toEqual([0, 1.001]);
+    expect(calls).toEqual([["ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", "in.mp4"]]]);
+  });
+
+  it("measures long footage on its keyframes only, decoded by the graphics chip", async () => {
+    const { exec, calls } = fakeExec({ ffmpeg: "frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=69.4\nlavfi.signalstats.SATAVG=11.2\nlavfi.signalstats.YDIF=0\n" });
+    expect(await new Media(tools(dir), exec, fetch).footageSignals("in.mp4")).toEqual([{ t: 0, motion: 0, saturation: 11.2, brightness: 69.4, cut: false }]);
+    expect(calls[0]![1].slice(0, 9)).toEqual(["-hide_banner", "-loglevel", "error", "-nostdin", "-hwaccel", "videotoolbox", "-skip_frame", "nokey", "-i"]);
+    expect(calls[0]![1]).toContain("scale=320:-2,signalstats,scdet=threshold=5,metadata=mode=print:file=-");
   });
 
   it("compiles the text tool once, then renders text images with it", async () => {

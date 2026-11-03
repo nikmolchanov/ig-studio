@@ -55,3 +55,9 @@
 | **Lane** | One skill's run in the AI studio: draft, progress, answer, follow-ups. Lanes run in parallel and outlive the page; a run still on the server reappears after a reload. |
 | **Closed day** | A day whose follows and unfollows ended more than eight days ago; Instagram no longer changes it, so it is kept for good. |
 | **Hook candidates** | Up to eight moments ffmpeg finds promising (each shot's start, then the most colourful and moving windows); Claude picks the opening among them. |
+| **Rhythm** | A library track as librosa measures it: tempo (BPM), beat times and loudness every 0.1 s (`src/domain/rhythm.ts`). |
+| **Best start** | Where a reel's new sound begins in a track: on a beat where the whole reel fits, scored by the reel's loudness, the rise into it (the drop) and how many of the reel's cuts land within 0.07 s of a beat. |
+| **Lossless cut** | A piece of a video copied with `ffmpeg -c copy`, without re-encoding: fast and unchanged, but it can only start on a keyframe. |
+| **Keyframe** | A frame the video can be decoded from on its own; a lossless piece starts on the keyframe at or before the asked time. DJI clips have one a second. |
+| **Footage folder** | A folder of long source videos (a copy of the drone's card) the Cut tab reads from; nothing outside these and the uploads is served. |
+| **LosslessCut handoff** | A clip opened in the LosslessCut app with the pieces marked (a `-proj.llc` project next to a link to the clip in `data/cuts`); its export comes back to the uploads over its HTTP API. |

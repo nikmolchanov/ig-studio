@@ -141,8 +141,9 @@ export interface RenderInput {
   info: MediaInfo;
   /** hook: where the strongest three seconds begin. */
   hookStart?: number;
-  /** audio: the new track. */
+  /** audio: the new track, and where in it the reel's sound begins (default its start). */
   audio?: string;
+  audioStart?: number;
   /** subtitle: the rendered text images. */
   texts?: TextImage[];
   /** subtitle: the picture is a 16:9 frame turned 90° clockwise, so the text turns with it. */
@@ -165,9 +166,12 @@ function pacingArgs({ input, out, info }: RenderInput): string[] {
   return ["-y", "-i", input, "-filter_complex", `${video};[0:a]atempo=${SPEED}[s]`, "-map", "[v]", "-map", "[s]", ...ENCODE, ...AAC, out];
 }
 
-function audioArgs({ input, out, info, audio }: RenderInput): string[] {
+const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+function audioArgs({ input, out, info, audio, audioStart = 0 }: RenderInput): string[] {
   if (!audio) throw new Error("Выберите трек для нового звука");
-  const fade = `[1:a]atrim=0:${info.duration},afade=t=out:st=${Math.max(0, info.duration - 1)}:d=1[s]`;
+  const trim = `atrim=${audioStart}:${round3(audioStart + info.duration)},asetpts=PTS-STARTPTS`;
+  const fade = `[1:a]${trim},afade=t=out:st=${Math.max(0, info.duration - 1)}:d=1[s]`;
   return ["-y", "-i", input, "-i", audio, "-filter_complex", fade, "-map", "0:v", "-map", "[s]", "-c:v", "copy", ...AAC, "-shortest", out];
 }
 

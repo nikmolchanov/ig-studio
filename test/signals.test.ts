@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hookCandidates, parseSignals, videoFacts, windowScore, type FrameSignal } from "../src/domain/signals.ts";
+import { bestWindows, hookCandidates, parseSignals, videoFacts, windowScore, type FrameSignal } from "../src/domain/signals.ts";
 
 const LOG = `frame:0    pts:0       pts_time:0
 lavfi.signalstats.YAVG=69.4
@@ -68,6 +68,10 @@ describe("windowScore", () => {
     expect(windowScore(steps(7), 2, { motion: 31, saturation: 28 })).toBeCloseTo(2 / 3, 10);
     expect(windowScore(steps(7), 50, { motion: 31, saturation: 28 })).toBe(0);
   });
+  it("can measure a longer stretch", () => {
+    // Seconds 2 to 5: saturation 4, 8, 16, 32 (mean 15), motion 7, 11, 13, 17 (mean 12).
+    expect(windowScore(steps(7), 2, { motion: 12, saturation: 15 }, 4)).toBeCloseTo(2, 10);
+  });
 });
 
 describe("hookCandidates", () => {
@@ -102,5 +106,29 @@ describe("hookCandidates", () => {
   });
   it("has nothing to offer in a reel too short to move its opening", () => {
     expect(hookCandidates(reel().slice(0, 12), 3, 8)).toEqual([]);
+  });
+});
+
+describe("bestWindows", () => {
+  const footage = (n: number, hot: (t: number) => boolean): FrameSignal[] =>
+    Array.from({ length: n }, (_, t) => ({ t, motion: hot(t) ? 10 : 1, saturation: hot(t) ? 10 : 1, brightness: 50, cut: false }));
+  it("offers the most colourful, moving stretches of the asked length, in time order, up to the count", () => {
+    const clip = footage(16, (t) => (t >= 10 && t < 13) || (t >= 2 && t < 5));
+    expect(bestWindows(clip, 16, 3, 2)).toEqual([{ start: 2, end: 5 }, { start: 10, end: 13 }]);
+    expect(bestWindows(clip, 16, 3, 1)).toEqual([{ start: 2, end: 5 }]);
+  });
+  it("never overlaps two stretches, and lets them touch", () => {
+    expect(bestWindows(footage(12, (t) => t >= 2 && t < 8), 12, 3, 2)).toEqual([{ start: 2, end: 5 }, { start: 5, end: 8 }]);
+  });
+  it("starts as early as the clip's first second, and no later than the last start that still fits", () => {
+    expect(bestWindows(footage(10, (t) => t < 3), 10, 3, 1)).toEqual([{ start: 0, end: 3 }]);
+    // Ever more colour and motion: the latest start would win if it were allowed past the end.
+    const rising = Array.from({ length: 10 }, (_, t) => ({ t, motion: t + 1, saturation: t + 1, brightness: 50, cut: false }));
+    expect(bestWindows(rising, 10, 3, 1)).toEqual([{ start: 7, end: 10 }]);
+  });
+  it("offers the whole of a clip shorter than a stretch, and nothing of an empty one", () => {
+    expect(bestWindows(footage(2, () => true), 2, 3, 2)).toEqual([{ start: 0, end: 2 }]);
+    expect(bestWindows(footage(1, () => true), 0.5, 3, 2)).toEqual([{ start: 0, end: 0.5 }]);
+    expect(bestWindows([], 0, 3, 2)).toEqual([]);
   });
 });

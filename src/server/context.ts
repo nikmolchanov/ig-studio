@@ -10,6 +10,7 @@ import { DemoSource } from "../instagram/demo.ts";
 import { GraphSource } from "../instagram/graph.ts";
 import type { InstagramSource } from "../instagram/source.ts";
 import { exec as runTool, type Exec } from "../media/exec.ts";
+import { LosslessCut, LOSSLESSCUT_PORT } from "../media/losslesscut.ts";
 import { Media, type MediaTools } from "../media/media.ts";
 import { mediaTools } from "../media/tools.ts";
 import { Scheduler } from "../store/scheduler.ts";
@@ -30,6 +31,8 @@ export interface Config {
   python?: string;
   /** The page's files; default public/ of the app. */
   publicDir?: string;
+  /** A pause between polls of another app; tests make it instant. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 export const DEFAULTS = { apiVersion: "v23.0", language: "Russian", redirectUri: "https://localhost/ig-studio/callback" } as const;
@@ -65,6 +68,8 @@ export interface Context {
   /** The playbook guidelines, with the user's copy of the book appended when data/playbook has it. */
   playbook(): { text: string; hasFullText: boolean };
   media: Media;
+  /** The LosslessCut desktop app, for cutting by hand with the pieces already marked. */
+  losslessCut: LosslessCut;
   /** The instagram-agent plugin's own text checks, run without Claude. */
   scripts: PluginScripts;
   /** Asks the local claude CLI a one-shot question; it may read the files in `cwd` (frames). */
@@ -150,8 +155,11 @@ function scriptsFor(config: Config): PluginScripts {
 }
 
 /** Real tools unless the config brings its own (tests do). */
-function mediaFor(config: Config): Media {
-  return new Media(mediaTools(config.dataDir, config.tools), config.exec ?? runTool, config.fetch ?? globalThis.fetch);
+function mediaFor(config: Config): { media: Media; losslessCut: LosslessCut } {
+  const tools = mediaTools(config.dataDir, config.tools);
+  const [exec, fetch] = [config.exec ?? runTool, config.fetch ?? globalThis.fetch];
+  const wait = config.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  return { media: new Media(tools, exec, fetch), losslessCut: new LosslessCut({ app: tools.losslessCut, exec, fetch, port: LOSSLESSCUT_PORT, wait }) };
 }
 
 export function createContext(config: Config): Context {
@@ -194,7 +202,7 @@ export function createContext(config: Config): Context {
     insights: cache.load,
     recordViews: viewRecorder(store, source, cache.load, now),
     playbook: () => readPlaybook(config.dataDir),
-    media: mediaFor(config),
+    ...mediaFor(config),
     scripts: scriptsFor(config),
     ask: (prompt, cwd) => askWithFiles({ claudeBin: setting("claudeBin"), cwd, prompt, spawn: config.spawn }),
     setting,

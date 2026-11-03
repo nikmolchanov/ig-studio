@@ -150,10 +150,11 @@ describe("renderPlan", () => {
     expect(renderPlan({ kind: "pacing", input: "in.mp4", out, info: wide })).toEqual(["-y", "-i", "in.mp4", "-filter_complex", "[0:v]setpts=PTS/1.15[v]", "-map", "[v]", ...encode, out]);
   });
 
-  it("puts a new track under the video, fading out at the end", () => {
+  it("puts a new track under the video, from where its rhythm says, fading out at the end", () => {
     expect(renderPlan({ kind: "audio", input: "in.mp4", out, info: tall, audio: "track.mp3" })).toEqual([
-      "-y", "-i", "in.mp4", "-i", "track.mp3", "-filter_complex", "[1:a]atrim=0:20,afade=t=out:st=19:d=1[s]", "-map", "0:v", "-map", "[s]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", out,
+      "-y", "-i", "in.mp4", "-i", "track.mp3", "-filter_complex", "[1:a]atrim=0:20,asetpts=PTS-STARTPTS,afade=t=out:st=19:d=1[s]", "-map", "0:v", "-map", "[s]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", out,
     ]);
+    expect(renderPlan({ kind: "audio", input: "in.mp4", out, info: { ...tall, duration: 21.5 }, audio: "track.mp3", audioStart: 42.712 })).toContain("[1:a]atrim=42.712:64.212,asetpts=PTS-STARTPTS,afade=t=out:st=20.5:d=1[s]");
     expect(() => renderPlan({ kind: "audio", input: "in.mp4", out, info: tall })).toThrow("трек");
     expect(renderPlan({ kind: "audio", input: "in.mp4", out, info: { ...tall, duration: 0.6 }, audio: "t.mp3" }).join(" ")).toContain("afade=t=out:st=0:d=1");
   });

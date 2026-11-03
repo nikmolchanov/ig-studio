@@ -8,6 +8,7 @@ import { z } from "zod";
 import { postRows, type PostRow } from "../domain/analytics.ts";
 import { median } from "../domain/metrics.ts";
 import { hookChoiceSchema, hookPrompt, parseJsonAnswer } from "../domain/reelsai.ts";
+import { bestStart, rhythmNote } from "../domain/rhythm.ts";
 import { hookCandidates } from "../domain/signals.ts";
 import type { Post } from "../domain/types.ts";
 import {
@@ -23,6 +24,7 @@ import {
 import type { Variant } from "../store/store.ts";
 import type { Context } from "./context.ts";
 import { asBadRequest, BadRequest } from "./http.ts";
+import { audioDir, trackRhythm } from "./rhythm.ts";
 import { scheduleTrials } from "./trials.ts";
 
 const POSTS = 100;
@@ -34,7 +36,7 @@ const SAFE_NAME = /^[\w.-]+$/;
 
 const dirs = (ctx: Context) => ({
   sources: join(ctx.config.dataDir, "sources"),
-  audio: join(ctx.config.dataDir, "audio"),
+  audio: audioDir(ctx),
   work: join(ctx.config.dataDir, "work"),
 });
 
@@ -115,12 +117,21 @@ async function subtitleStep(ctx: Context, { variant, src, info, dir }: Job): Pro
   return { extra: { texts, rotated }, note: rotated ? `${plan.note}, текст повёрнут вместе с картинкой` : plan.note };
 }
 
+/** The new track starts where librosa's rhythm says: on the drop, with the reel's own cuts on beats. */
+async function audioStep(ctx: Context, { variant, src, info }: Job): Promise<Step> {
+  const name = variant.audio ?? "";
+  const rhythm = await trackRhythm(ctx, name);
+  const cuts = rhythm ? (await ctx.media.signals(src)).filter((s) => s.cut).map((s) => s.t) : [];
+  const measured = rhythm && { tempo: rhythm.tempo, start: bestStart(rhythm, info.duration, cuts) };
+  return { extra: { audio: join(dirs(ctx).audio, name), audioStart: measured?.start.at }, note: rhythmNote(name, measured) };
+}
+
 const STEPS: Record<Variant["kind"], (ctx: Context, job: Job) => Promise<Step>> = {
   hook: hookStep,
   subtitle: subtitleStep,
   pacing: async () => ({ extra: {}, note: "Ускорено на 15%" }),
   reshare: async () => ({ extra: {}, note: "Ролик на размытом фоне — Instagram не примет его за дубликат" }),
-  audio: async (ctx, { variant }) => ({ extra: { audio: join(dirs(ctx).audio, variant.audio ?? "") }, note: `Звук: ${variant.audio}` }),
+  audio: audioStep,
 };
 
 async function makeVariant(ctx: Context, variant: Variant): Promise<{ file: string; note: string }> {
@@ -237,7 +248,7 @@ export function registerVariantRoutes(app: express.Express, ctx: Context, upload
 
   app.get("/api/variants", async (_req, res) => {
     res.json({
-      tools: { transcribe: ctx.media.canTranscribe },
+      tools: { transcribe: ctx.media.canTranscribe, rhythm: ctx.media.canMeasureRhythm },
       candidates: await candidates(ctx),
       audio: audioLibrary(ctx),
       skipWords: skipWords(ctx),

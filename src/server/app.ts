@@ -21,6 +21,8 @@ import { registerCollabRoutes } from "./collabs.ts";
 import { registerInboxRoutes } from "./inbox.ts";
 import { registerLedgerRoutes } from "./ledger.ts";
 import { registerCoverRoutes } from "./covers.ts";
+import { registerRhythmRoutes } from "./rhythm.ts";
+import { registerCutRoutes } from "./cuts.ts";
 import { registerFunnelRoutes } from "./funnels.ts";
 import { registerReelsAiRoutes } from "./reelsai.ts";
 import { registerTextRoutes } from "./text.ts";
@@ -312,6 +314,8 @@ export function createApp(ctx: Context): express.Express {
   registerLedgerRoutes(app, ctx);
   registerTrialRoutes(app, ctx);
   registerVariantRoutes(app, ctx, upload);
+  registerRhythmRoutes(app, ctx);
+  registerCutRoutes(app, ctx);
   registerTextRoutes(app, ctx);
   registerFunnelRoutes(app, ctx);
   // Before the analytics tabs: /api/analytics/:tab would otherwise take "reels-ai".

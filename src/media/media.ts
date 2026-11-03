@@ -1,8 +1,10 @@
-// Video work through command line tools: ffprobe, ffmpeg, a small Swift text renderer and whisper.
+// Video work through command line tools: ffprobe, ffmpeg, a small Swift text renderer, whisper and librosa.
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { parseKeyframes } from "../domain/cuts.ts";
 import type { Frame } from "../domain/reelsai.ts";
+import type { Rhythm } from "../domain/rhythm.ts";
 import { parseSignals, type FrameSignal } from "../domain/signals.ts";
 import type { MediaInfo, TextStyle } from "../domain/variants.ts";
 import type { Exec } from "./exec.ts";
@@ -18,11 +20,19 @@ export interface MediaTools {
   whisperPython: string | null;
   whisperModel: string | null;
   transcribeScript: string;
+  /** Python of the venv with librosa, or null when rhythm measuring is not installed. */
+  rhythmPython: string | null;
+  rhythmScript: string;
+  /** LosslessCut.app, or null when it is not installed. */
+  losslessCut: string | null;
 }
 
 const FRAME_WIDTH = 360;
 /** scdet's score for a real cut in drone footage is ~9–12, noise stays under 1; 10 missed real cuts. */
 const CUT_THRESHOLD = 5;
+const SIGNAL_FILTERS = `scale=320:-2,signalstats,scdet=threshold=${CUT_THRESHOLD},metadata=mode=print:file=-`;
+/** librosa's own rate: enough for beats, a quarter of the work of 44.1 kHz. */
+const RHYTHM_RATE = 22050;
 /** Font sizes for a 1080-wide video; narrower videos get them scaled down. */
 const FONT_SIZE: Record<TextStyle, number> = { title: 78, caption: 58 };
 const BASE_WIDTH = 1080;
@@ -33,6 +43,7 @@ const probeSchema = z.object({
 });
 const segmentsSchema = z.array(z.object({ start: z.number(), end: z.number(), text: z.string() }));
 export type Segment = z.infer<typeof segmentsSchema>[number];
+const rhythmSchema = z.object({ duration: z.number(), tempo: z.number(), beats: z.array(z.number()), energy: z.array(z.number()), step: z.number().positive() });
 
 export function parseProbe(json: string): MediaInfo {
   const p = probeSchema.parse(JSON.parse(json));
@@ -56,6 +67,10 @@ export class Media {
     return this.tools.whisperPython !== null && this.tools.whisperModel !== null;
   }
 
+  get canMeasureRhythm(): boolean {
+    return this.tools.rhythmPython !== null;
+  }
+
   async probe(file: string): Promise<MediaInfo> {
     const { stdout } = await this.exec(this.tools.ffprobe, ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", file]);
     return parseProbe(stdout);
@@ -74,9 +89,33 @@ export class Media {
 
   /** Motion, colour, brightness and scene cuts of every frame, in one pass. */
   async signals(file: string): Promise<FrameSignal[]> {
-    const filters = `scale=320:-2,signalstats,scdet=threshold=${CUT_THRESHOLD},metadata=mode=print:file=-`;
-    const { stdout } = await this.exec(this.tools.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", file, "-vf", filters, "-an", "-f", "null", "-"]);
+    const { stdout } = await this.exec(this.tools.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", file, "-vf", SIGNAL_FILTERS, "-an", "-f", "null", "-"]);
     return parseSignals(stdout);
+  }
+
+  /**
+   * The same for long footage, on its keyframes only (about one a second in a DJI clip) and decoded by the
+   * graphics chip: a five-minute 4K clip takes seconds instead of minutes.
+   */
+  async footageSignals(file: string): Promise<FrameSignal[]> {
+    const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-hwaccel", "videotoolbox", "-skip_frame", "nokey", "-i", file, "-vf", SIGNAL_FILTERS, "-an", "-f", "null", "-"];
+    return parseSignals((await this.exec(this.tools.ffmpeg, args)).stdout);
+  }
+
+  /** Where the keyframes are, read from the packet list without decoding a frame. */
+  async keyframes(file: string): Promise<number[]> {
+    const { stdout } = await this.exec(this.tools.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", file]);
+    return parseKeyframes(stdout);
+  }
+
+  /** A track's tempo, beats and loudness, or null when librosa is not installed. */
+  async rhythm(file: string, dir: string): Promise<Rhythm | null> {
+    if (!this.canMeasureRhythm) return null;
+    // ffmpeg reads any format; librosa then only needs a plain WAV.
+    const wav = join(dir, "track.wav");
+    await this.exec(this.tools.ffmpeg, ["-y", "-i", file, "-vn", "-ac", "1", "-ar", String(RHYTHM_RATE), wav]);
+    const { stdout } = await this.exec(this.tools.rhythmPython!, ["-I", this.tools.rhythmScript, wav]);
+    return rhythmSchema.parse(JSON.parse(stdout.trim().split("\n").at(-1) ?? ""));
   }
 
   async render(args: string[]): Promise<void> {
