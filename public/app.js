@@ -2210,7 +2210,7 @@ const GENDER_LABELS = { F: "Женщины", M: "Мужчины" };
 const AUDIENCE_LABELS = { followers: "Подписчики", reached: "Охват", engaged: "Вовлечённые" };
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-state.analytics = { tab: "growth", days: 30, trials: true };
+state.analytics = { tab: "growth", days: 30, trials: true, reelOrder: "rank" };
 /** Tabs built from posts, where trial reels can be counted or left out. */
 const POST_TABS = new Set(["content", "reels", "timing", "hashtags"]);
 
@@ -2320,8 +2320,8 @@ function postLink(r, max = 46) {
 
 const trialMark = (r) => (r.trial ? h("span", { class: "tag trial-mark", title: "Trial-рилс: его видят только не подписчики" }, "trial") : null);
 
-/** Posts ranked by one value, each with a bar. */
-function rankList(rows, key, format, empty = "Нет данных за период.") {
+/** Posts ranked by one value, each with a bar; `dated` adds the publication date to each line. */
+function rankList(rows, key, format, empty = "Нет данных за период.", dated = false) {
   if (!rows.length) return note(empty);
   const max = Math.max(...rows.map((r) => Math.abs(r[key]))) || 1;
   return h(
@@ -2332,7 +2332,7 @@ function rankList(rows, key, format, empty = "Нет данных за пери�
         "div",
         { class: "rank-row" },
         h("span", { class: "muted" }, kindIcon(r)),
-        h("span", { class: "rank-title" }, postLink(r), trialMark(r)),
+        h("span", { class: "rank-title" }, postLink(r), dated ? h("span", { class: "muted small", style: "flex:none" }, shortDate(r.postedAt)) : null, trialMark(r)),
         h("span", { class: "num" }, format(r[key])),
         h("div", { class: "track" }, h("div", { class: "fill", style: `width:${((Math.abs(r[key]) / max) * 100).toFixed(1)}%` })),
       ),
@@ -2342,26 +2342,32 @@ function rankList(rows, key, format, empty = "Нет данных за пери�
 
 const PAGE_ROWS = 10;
 
-/** A post table sorted by a numeric column; clicking a header sorts by it, again flips the order. */
-const POST_LEAD = { label: "Публикация", cell: (r) => [postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)} `, trialMark(r))] };
+/**
+ * A post table sorted by a numeric column; clicking a header sorts by it, again flips the order.
+ * A lead column with a `sortKey` sorts too: the post column sorts by publication date.
+ */
+const POST_LEAD = { label: "Публикация", sortKey: "postedAt", cell: (r) => [postLink(r), h("div", { class: "muted small" }, `${kindIcon(r)} ${shortDate(r.postedAt)} `, trialMark(r))] };
 
-function sortableTable(rows, columns, initial, lead = POST_LEAD) {
+function sortableTable(rows, columns, initial, lead = POST_LEAD, initialDesc = true) {
   if (!rows.length) return note("Нет публикаций за период.");
   let key = initial;
-  let desc = true;
+  let desc = initialDesc;
   let all = false;
   const wrap = h("div", { class: "table-wrap" });
-  const valueOf = (r) => r[key] ?? -Infinity;
+  const valueOf = (r) => (key === lead.sortKey ? Date.parse(r[key]) : r[key]) ?? -Infinity;
+  const sortBy = (k) => { desc = k === key ? !desc : true; key = k; render(); };
+  const arrow = (k) => (k === key ? (desc ? " ▼" : " ▲") : "");
   const render = () => {
     const sorted = [...rows].sort((a, b) => (valueOf(a) === valueOf(b) ? 0 : (valueOf(a) < valueOf(b) ? 1 : -1) * (desc ? 1 : -1)));
-    const head = columns.map((c) =>
-      h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => { desc = c.key === key ? !desc : true; key = c.key; render(); } }, term(c.label), c.key === key ? (desc ? " ▼" : " ▲") : ""),
-    );
+    const leadHead = lead.sortKey
+      ? h("th", { class: `sort ${key === lead.sortKey ? "sorted" : ""}`, title: "Сортировать по дате публикации", onclick: () => sortBy(lead.sortKey) }, lead.label, arrow(lead.sortKey))
+      : h("th", {}, lead.label);
+    const head = columns.map((c) => h("th", { class: `num sort ${c.key === key ? "sorted" : ""}`, onclick: () => sortBy(c.key) }, term(c.label), arrow(c.key)));
     const body = (all ? sorted : sorted.slice(0, PAGE_ROWS)).map((r) =>
       h("tr", {}, h("td", { class: "post-cell" }, lead.cell(r)), columns.map((c) => h("td", { class: "num" }, c.format(r[c.key])))),
     );
     const more = rows.length > PAGE_ROWS ? h("button", { class: "tag-action plain", onclick: () => { all = !all; render(); } }, all ? "Свернуть" : `Показать все (${rows.length})`) : null;
-    wrap.replaceChildren(...[h("table", {}, h("tr", {}, h("th", {}, lead.label), head), body), more].filter(Boolean));
+    wrap.replaceChildren(...[h("table", {}, h("tr", {}, leadHead, head), body), more].filter(Boolean));
   };
   render();
   return wrap;
@@ -2500,8 +2506,34 @@ function contentView(d) {
 
 const REEL_COLUMNS = [col("views", "Просм."), col("saveRate", "Сохранения", pct), col("shareRate", "Репосты", pct), col("skipRate", "Skip rate", pct0), col("avgWatchMs", "Ср. просмотр", duration), col("rewatch", "Пересмотры", times)];
 
+const REEL_ORDERS = { rank: "По метрике", new: "Сначала новые", old: "Сначала старые" };
+
+/** Rows as ranked, or by publication date: newest or oldest first. */
+function inOrder(rows, order) {
+  if (order === "rank") return rows;
+  const sign = order === "new" ? -1 : 1;
+  return [...rows].sort((a, b) => sign * (Date.parse(a.postedAt) - Date.parse(b.postedAt)));
+}
+
 function reelsView(d) {
   const s = d.summary;
+  const lists = h("div", { class: "stack-lg" });
+  const draw = () => {
+    const order = state.analytics.reelOrder;
+    const ranked = order === "rank";
+    const byDate = (top) => `: ${top}, по дате публикации`;
+    lists.replaceChildren(
+      h("div", { class: "row" }, h("span", { class: "muted small" }, "Порядок"), segmented(REEL_ORDERS, order, (v) => { state.analytics.reelOrder = v; draw(); })),
+      h(
+        "div",
+        { class: "grid two" },
+        card("Пересмотры по рилсам", `просмотры ÷ охват${ranked ? ": как часто рилс смотрят повторно" : byDate(`${d.rewatch.length} самых высоких`)}`, rankList(inOrder(d.rewatch, order), "rewatch", times, undefined, true)),
+        card("Сильнейшие хуки", `доля зрителей, пролиставших в первые 3 секунды${ranked ? ", — самые низкие сверху" : byDate(`${d.hooks.length} самых низких`)}`, rankList(inOrder(d.hooks, order), "skipRate", pct0, "Instagram не отдал skip rate за период.", true), s.skipRate == null ? null : note(`В среднем по аккаунту ${pct0(s.skipRate)}.`)),
+      ),
+      card("Сохранения, репосты и пропуски", "рычаги, которые сильнее всего влияют на распространение рилсов", ranked ? sortableTable(d.rows, REEL_COLUMNS, "views") : sortableTable(d.rows, REEL_COLUMNS, "postedAt", POST_LEAD, order === "new")),
+    );
+  };
+  draw();
   return h(
     "div",
     { class: "stack-lg" },
@@ -2513,13 +2545,7 @@ function reelsView(d) {
       stat("Общее время просмотра", duration(s.totalWatchMs), `топ-рилс ${duration(s.topWatchMs)} · с повторами`),
       stat("Средний skip rate", pct0(s.skipRate), "меньше — сильнее хук"),
     ),
-    h(
-      "div",
-      { class: "grid two" },
-      card("Пересмотры по рилсам", "просмотры ÷ охват: как часто рилс смотрят повторно", rankList(d.rewatch, "rewatch", times)),
-      card("Сильнейшие хуки", "доля зрителей, пролиставших в первые 3 секунды, — самые низкие сверху", rankList(d.hooks, "skipRate", pct0, "Instagram не отдал skip rate за период."), s.skipRate == null ? null : note(`В среднем по аккаунту ${pct0(s.skipRate)}.`)),
-    ),
-    card("Сохранения, репосты и пропуски", "рычаги, которые сильнее всего влияют на распространение рилсов", sortableTable(d.rows, REEL_COLUMNS, "views")),
+    lists,
   );
 }
 
