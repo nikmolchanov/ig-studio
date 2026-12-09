@@ -34,6 +34,9 @@ export function buildArgs({ prompt, pluginDir, sessionId, language }: ArgsInput)
     "--plugin-dir",
     pluginDir,
     "--strict-mcp-config",
+    // Only the user's own settings: the runs work inside the repository, whose CLAUDE.md is for coding agents (AI-01).
+    "--setting-sources",
+    "user",
     "--output-format",
     "stream-json",
     "--verbose",

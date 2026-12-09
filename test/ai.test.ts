@@ -28,6 +28,10 @@ describe("buildArgs", () => {
     expect(args).not.toContain("--resume");
     expect(args[args.indexOf("--append-system-prompt") + 1]).toContain("русском");
   });
+  it("AI-01 reads only the user's settings, not the repository's notes for coding agents", () => {
+    const args = buildArgs({ prompt: "P", pluginDir: "/p", sessionId: null, language: "русском" });
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+  });
   it("resumes the session for a follow-up", () => {
     const args = buildArgs({ prompt: "P", pluginDir: "/p", sessionId: "s1", language: "русском" });
     expect(args[args.indexOf("--resume") + 1]).toBe("s1");

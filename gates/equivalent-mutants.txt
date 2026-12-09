@@ -1,0 +1,3 @@
+# Survivors accepted as equivalent: the mutant behaves exactly like the original, so no test can tell them apart.
+# One per line: `file function original -> mutant # why`. Only files a change touches are checked against this list.
+src/ai/vision.ts defn/answerOf ?? -> || # result is a string or missing: "" ?? "" and "" || "" both give ""; the survivor predates the gates

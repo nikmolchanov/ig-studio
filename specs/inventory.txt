@@ -1,0 +1,759 @@
+# What the app can do. Written by `npm run gates -- --record`; a line may only go through a spec's Retired section.
+page: analytics
+page: comments
+page: cut
+page: funnels
+page: inbox
+page: overview
+page: playbook
+page: post
+page: posts
+page: profile
+page: publish
+page: schedule
+page: settings
+page: studio
+page: trials
+page: virality
+page: voice
+route: DELETE /api/collabs/:id
+route: DELETE /api/funnels/:id
+route: DELETE /api/ledger/:id
+route: DELETE /api/schedule/:id
+route: DELETE /api/variants/:id
+route: GET /api/ai/runs
+route: GET /api/ai/runs/:id
+route: GET /api/analytics/:tab
+route: GET /api/analytics/post/:id
+route: GET /api/analytics/reels-ai
+route: GET /api/audio/:name/rhythm
+route: GET /api/auth/url
+route: GET /api/collabs
+route: GET /api/comments/recent
+route: GET /api/cuts
+route: GET /api/cuts/info
+route: GET /api/cuts/losslesscut
+route: GET /api/cuts/video
+route: GET /api/followups
+route: GET /api/funnels
+route: GET /api/funnels/:id/contacts
+route: GET /api/funnels/:id/contacts.csv
+route: GET /api/inbox
+route: GET /api/overview
+route: GET /api/playbook
+route: GET /api/posts
+route: GET /api/posts/:id/comments
+route: GET /api/schedule
+route: GET /api/settings
+route: GET /api/skills
+route: GET /api/status
+route: GET /api/trials
+route: GET /api/variants
+route: GET /api/version
+route: GET /api/virality
+route: GET /api/voice
+route: POST /api/ai/runs
+route: POST /api/ai/runs/:id/messages
+route: POST /api/analytics/reels-ai/run
+route: POST /api/audio
+route: POST /api/auth/exchange
+route: POST /api/checks
+route: POST /api/collabs
+route: POST /api/comments/:id/hide
+route: POST /api/comments/:id/reply
+route: POST /api/covers
+route: POST /api/cuts
+route: POST /api/cuts/losslesscut
+route: POST /api/cuts/losslesscut/collect
+route: POST /api/cuts/suggest
+route: POST /api/funnels
+route: POST /api/funnels/:id/contacts/:cid/simulate
+route: POST /api/funnels/check
+route: POST /api/inbox/dm/:userId
+route: POST /api/ledger
+route: POST /api/playbook/lint
+route: POST /api/publish
+route: POST /api/schedule/:id/retry
+route: POST /api/settings/refresh-token
+route: POST /api/sources/:id
+route: POST /api/text/beats
+route: POST /api/text/caption
+route: POST /api/text/detect
+route: POST /api/text/hookscore
+route: POST /api/text/humanize
+route: POST /api/trials
+route: POST /api/trials/:id/move
+route: POST /api/trials/repack
+route: POST /api/uploads
+route: POST /api/variants
+route: POST /api/variants/:id/queue
+route: POST /api/variants/auto
+route: PUT /api/collabs/:id
+route: PUT /api/cuts/folders
+route: PUT /api/funnels/:id
+route: PUT /api/ledger/currency
+route: PUT /api/settings
+route: PUT /api/trials/slots
+route: PUT /api/variants/settings
+route: PUT /api/voice
+test: test/ai.test.ts › SkillRunner › explains when the claude CLI cannot be started
+test: test/ai.test.ts › SkillRunner › marks a result the CLI reports as an error
+test: test/ai.test.ts › SkillRunner › records the error when the CLI exits without a result
+test: test/ai.test.ts › SkillRunner › sends a follow-up into the same session
+test: test/ai.test.ts › SkillRunner › streams a run, then stores both turns and the session id
+test: test/ai.test.ts › buildArgs › AI-01 reads only the user's settings, not the repository's notes for coding agents
+test: test/ai.test.ts › buildArgs › resumes the session for a follow-up
+test: test/ai.test.ts › buildArgs › runs headless with the vendored plugin, no MCP servers, and streaming output
+test: test/ai.test.ts › buildPrompt › invokes the skill by its plugin command and carries the request and context
+test: test/ai.test.ts › buildPrompt › leaves the context section out when there is none
+test: test/ai.test.ts › context › quotes other people's comments as untrusted data
+test: test/ai.test.ts › context › shows dashes for metrics Instagram did not return and for an empty bio
+test: test/ai.test.ts › context › summarises the account and its posts ranked by outlier multiple
+test: test/ai.test.ts › guidelines in the prompt › leaves the guidelines section out when there are none
+test: test/ai.test.ts › guidelines in the prompt › puts the guidelines after the request and before the account data
+test: test/ai.test.ts › keeps an empty successful answer as empty, not as a failure
+test: test/ai.test.ts › parseStreamLine › ignores blank lines, non-JSON and events it does not use
+test: test/ai.test.ts › parseStreamLine › ignores system events other than init, non-text deltas and nameless tool use
+test: test/ai.test.ts › parseStreamLine › reads the session id, text deltas, tool use, and the final result
+test: test/ai.test.ts › prompt details › formats engagement as a percent and marks comments that already have a reply
+test: test/ai.test.ts › runner details › titles a run with the first 80 characters and reports stderr when claude fails
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › asks Instagram for each day once and answers repeats from the cache
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › asks about one whole day at a time and forgets the answers after 30 minutes
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › asks again after a failure instead of caching it
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › builds follower growth from follows and unfollows per day
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › counts a day as closed exactly eight days after it ended
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › covers all 90 days: Instagram keeps account numbers that long
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › defaults to 30 days
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › falls back to new follows only when Instagram refuses unfollows
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › keeps days Instagram has closed across a restart and asks only about the last week
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › leaves an audience empty when Instagram refuses it
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › lines up the audiences and says what stands out
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › ranks the period's posts with trial reels marked, and without them when asked
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › reads a day Instagram has no follows or unfollows for as zero
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › rejects an unknown tab and a period outside 7, 14, 30, 90 days
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › scores publishing slots of the period
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › shows nothing for growth when Instagram gives neither
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › splits reach by followers and by format, with daily reach
+test: test/analytics-routes.test.ts › GET /api/analytics/:tab › sums up reels and static posts separately
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › counts a version of the profile from its first full day, zeros included
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › does not keep the demo's profile
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › keeps a post's zero multiple, and pins no trial reel
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › keeps the versions of a live profile and what each brought
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › leaves out a number Instagram refuses
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › lines up reach, visits, follows and the link against the period before
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › reads follows and unfollows Instagram has no numbers for as zero
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › shows what the app will post next on top of the grid, latest first, and keeps trial reels and failures off it
+test: test/analytics-routes.test.ts › GET /api/analytics/profile › takes at most 30 days, the most Instagram totals at once
+test: test/analytics.test.ts › audience › calls a band new only when it engages at least as much as it follows, from a 5-point gap
+test: test/analytics.test.ts › audience › compares only women and men, from 10% of followers and a 10-point gap
+test: test/analytics.test.ts › audience › counts a band with exactly 15% of reach as reached
+test: test/analytics.test.ts › audience › counts a band with exactly 5% of followers
+test: test/analytics.test.ts › audience › counts a key an audience lacks as zero
+test: test/analytics.test.ts › audience › ignores reach below 15% when looking for cold bands
+test: test/analytics.test.ts › audience › keeps only the given keys of every audience
+test: test/analytics.test.ts › audience › lines up the three audiences by key
+test: test/analytics.test.ts › audience › names the first band when two engage equally above their share
+test: test/analytics.test.ts › audience › names the top city from 10% of engagement, and none without engagement
+test: test/analytics.test.ts › audience › picks the biggest places by followers, then by engagement
+test: test/analytics.test.ts › audience › says in words where engagement pulls away from the follower base
+test: test/analytics.test.ts › audience › starts age rows with the youngest band
+test: test/analytics.test.ts › audience › stays quiet when audiences match or are missing
+test: test/analytics.test.ts › audience › turns counts into shares
+test: test/analytics.test.ts › follower growth › compares this week's net growth with the average earlier week
+test: test/analytics.test.ts › follower growth › counts only follows on a day without unfollows
+test: test/analytics.test.ts › follower growth › has nothing to compare with fewer than two weeks
+test: test/analytics.test.ts › follower growth › is not accelerating when this week equals the earlier average
+test: test/analytics.test.ts › follower growth › needs a week of data and followers
+test: test/analytics.test.ts › follower growth › nets follows against unfollows, oldest day first
+test: test/analytics.test.ts › follower growth › says slowing down when this week is below the earlier average
+test: test/analytics.test.ts › follower growth › walks the follower count back from today through the net changes
+test: test/analytics.test.ts › follower growth › works from exactly one week and one follower
+test: test/analytics.test.ts › postRow › leaves a rate empty when its parts are missing or reach is zero
+test: test/analytics.test.ts › postRow › reads missing insights of a post as none
+test: test/analytics.test.ts › postRow › turns insights into the rates the tabs sort by
+test: test/analytics.test.ts › postsInRange › keeps the posts of the last N days, trial reels included
+test: test/analytics.test.ts › postsInRange › leaves trial reels out when asked
+test: test/analytics.test.ts › reach › lists formats by reach and drops empty ones
+test: test/analytics.test.ts › reach › splits reach into followers and discovery
+test: test/analytics.test.ts › reelSummary › averages watch time and skip rate, pools rewatch and sums watch time
+test: test/analytics.test.ts › reelSummary › has no numbers without reels
+test: test/analytics.test.ts › staticSummary and formatStats › compares carousels with images
+test: test/analytics.test.ts › staticSummary and formatStats › has no rates without data
+test: test/analytics.test.ts › staticSummary and formatStats › pools follows and profile visits over reach and averages engagement
+test: test/analytics.test.ts › topBy › keeps the input order of equal values
+test: test/analytics.test.ts › topBy › takes the highest values first and skips rows without the value
+test: test/analytics.test.ts › topBy › takes the lowest first when asked
+test: test/app.test.ts › account data › lists posts newest first with their insights
+test: test/app.test.ts › account data › lists recent comments across posts, newest first
+test: test/app.test.ts › account data › records today's follower count of a live account
+test: test/app.test.ts › account data › refuses an empty reply
+test: test/app.test.ts › account data › replies to a comment and hides another
+test: test/app.test.ts › account data › returns an overview with ranked posts and best times, and keeps the demo's followers out of the history
+test: test/app.test.ts › context › caches post insights for ten minutes
+test: test/app.test.ts › context › creates nested data folders
+test: test/app.test.ts › context › records hourly views of a live account's posts younger than a week, never of the demo
+test: test/app.test.ts › cover and co-authors › keeps a reel's cover frame and co-authors in the queue
+test: test/app.test.ts › cover and co-authors › refuses more than three co-authors, a name Instagram would not take, and co-authors on a trial reel
+test: test/app.test.ts › insights kept in the database › asks again after a failure instead of keeping the empty answer
+test: test/app.test.ts › insights kept in the database › forgets saved insights when the token changes
+test: test/app.test.ts › insights kept in the database › keeps a week-old post's insights for six hours, across a restart
+test: test/app.test.ts › insights kept in the database › treats a post exactly a week old as young, refreshing it after ten minutes
+test: test/app.test.ts › live account errors › refreshes the token and stores the new one
+test: test/app.test.ts › live account errors › reports an invalid token in the status and as a 502 on data routes
+test: test/app.test.ts › login through a normal Instagram tab › builds the authorize link once the app id is set
+test: test/app.test.ts › login through a normal Instagram tab › keeps the app secret out of the settings it sends back
+test: test/app.test.ts › login through a normal Instagram tab › turns the pasted address into a stored 60-day token
+test: test/app.test.ts › parseSkillMeta › leaves the name empty when the frontmatter has none
+test: test/app.test.ts › parseSkillMeta › reads a folded description from the frontmatter
+test: test/app.test.ts › parseSkillMeta › reads a one-line description
+test: test/app.test.ts › parseSkillMeta › returns an empty name when the frontmatter has none
+test: test/app.test.ts › parseSkillMeta › returns empty fields when there is no frontmatter
+test: test/app.test.ts › playbook › adds the guidelines and the user's book to skill runs unless turned off
+test: test/app.test.ts › playbook › lints an opening line and a caption
+test: test/app.test.ts › playbook › puts a scorecard on every post
+test: test/app.test.ts › playbook › serves the guidelines and says whether the full book is present
+test: test/app.test.ts › publishing › publishes an image now
+test: test/app.test.ts › publishing › rejects a reel file outside the uploads folder, a missing upload, and a malformed request
+test: test/app.test.ts › publishing › schedules a post for later and lets it be cancelled
+test: test/app.test.ts › publishing › uploads a video and publishes it as a reel from the uploads folder
+test: test/app.test.ts › skills, AI and voice › lists the 13 instagram-agent skills with descriptions
+test: test/app.test.ts › skills, AI and voice › passes the chosen post's comments to the skill as untrusted data
+test: test/app.test.ts › skills, AI and voice › rejects an empty follow-up and a follow-up to an unknown run, and retrying a post that did not fail
+test: test/app.test.ts › skills, AI and voice › rejects an unknown skill
+test: test/app.test.ts › skills, AI and voice › runs ig-reply for a post it cannot find with an empty caption
+test: test/app.test.ts › skills, AI and voice › serves the voice template until the user saves their own
+test: test/app.test.ts › skills, AI and voice › streams a skill run and stores it
+test: test/app.test.ts › status and settings › rejects settings of the wrong type
+test: test/app.test.ts › status and settings › runs in demo mode without a token
+test: test/app.test.ts › status and settings › stores a token but never sends it back
+test: test/app.test.ts › token refresh › does nothing without a token or with a token younger than a week
+test: test/app.test.ts › token refresh › refreshes a token older than a week, or one with no update time
+test: test/app.test.ts › trial reel queue › keeps ordinary posts out of the trial queue and history
+test: test/app.test.ts › trial reel queue › lists the account's trial reels, newest first, with their numbers and links
+test: test/app.test.ts › trial reel queue › lists the newest published trial reel first
+test: test/app.test.ts › trial reel queue › moves a reel up the queue, and closes the gap a cancelled one leaves
+test: test/app.test.ts › trial reel queue › publishes a due trial reel and lists it in the history
+test: test/app.test.ts › trial reel queue › queues a batch into the next free slots, after anything already queued
+test: test/app.test.ts › trial reel queue › rejects an empty batch, an unknown file and a wrong graduation
+test: test/app.test.ts › trial reel queue › saves slots and rejects a time that does not exist
+test: test/app.test.ts › trial reel queue › starts with one reel a day at 18:00 UTC and an empty queue
+test: test/app.test.ts › virality › scores the demo account's posts, finds its topics and writes a niche request
+test: test/app.test.ts › virality › uses recorded view snapshots for the pace of a young post
+test: test/checks-routes.test.ts › checks before the queue › checks a post against the account's posts
+test: test/checks-routes.test.ts › checks before the queue › checks without a time when the time is not known yet
+test: test/checks-routes.test.ts › checks before the queue › counts what waits in the queue, and a photo is not a reel
+test: test/checks-routes.test.ts › checks before the queue › lets safari go out as a trial reel without a warning
+test: test/checks-routes.test.ts › checks before the queue › refuses a request it cannot read
+test: test/checks-routes.test.ts › checks before the queue › shows the warnings of each queued trial reel and of the slots
+test: test/checks-routes.test.ts › follow-ups of a hit › has nothing when no fresh reel beat the norm three times
+test: test/checks-routes.test.ts › follow-ups of a hit › names the fresh reel that took off, its deadline and the first free day
+test: test/checks.test.ts › checkPlanned › keeps safari out of the main series, but not out of trial reels
+test: test/checks.test.ts › checkPlanned › names the closest earlier post when several are alike
+test: test/checks.test.ts › checkPlanned › names the exact repeat over a near one, whichever comes first
+test: test/checks.test.ts › checkPlanned › passes a fresh reel on a free day
+test: test/checks.test.ts › checkPlanned › quotes a long first line cut to 60 characters
+test: test/checks.test.ts › checkPlanned › wants the ask at the end of the caption, not in the first line
+test: test/checks.test.ts › checkPlanned › warns about a second reel on the same day, published or queued
+test: test/checks.test.ts › checkPlanned › warns about lines that already failed on this account
+test: test/checks.test.ts › checkPlanned › warns when the first line repeats an earlier post's, word for word or nearly
+test: test/checks.test.ts › hookOf › is the caption's first line with words in it
+test: test/checks.test.ts › similarity › compares the words, whatever the case and punctuation
+test: test/checks.test.ts › slotWarning › speaks up when the trial queue puts out more than one reel a day
+test: test/collabs-routes.test.ts › collab partners › changes and removes only partners that exist, to a status it knows
+test: test/collabs-routes.test.ts › collab partners › does not take a name twice, whatever its case, nor a name Instagram would not take
+test: test/collabs-routes.test.ts › collab partners › keeps a list of accounts to post with, and how far each went
+test: test/covers-routes.test.ts › POST /api/covers › cuts frames to pick a reel's cover from, named by their time
+test: test/covers-routes.test.ts › POST /api/covers › refuses a file that is not an upload
+test: test/covers-routes.test.ts › POST /api/covers › shows a queued reel in the grid by the frame picked as its cover
+test: test/covers.test.ts › coverTimes › gives one frame for a reel too short to spread, or when one is asked
+test: test/covers.test.ts › coverTimes › spreads the frames from the first to half a second before the end
+test: test/cuts-routes.test.ts › LosslessCut › collects the exports by hand when LosslessCut was open without its link
+test: test/cuts-routes.test.ts › LosslessCut › copies an export saved outside its folder, leaving the original
+test: test/cuts-routes.test.ts › LosslessCut › has nothing to collect before anything was opened
+test: test/cuts-routes.test.ts › LosslessCut › is offered only when installed
+test: test/cuts-routes.test.ts › LosslessCut › opens the clip with the pieces marked and takes back what it exports
+test: test/cuts-routes.test.ts › LosslessCut › says when LosslessCut was closed before exporting
+test: test/cuts-routes.test.ts › LosslessCut › says when an export failed
+test: test/cuts-routes.test.ts › LosslessCut › takes an export once, by the clip opened last
+test: test/cuts-routes.test.ts › cutting without re-encoding › cuts each piece from its keyframe into the uploads, under a name of its own
+test: test/cuts-routes.test.ts › cutting without re-encoding › glues the pieces into one file, leaving no parts behind
+test: test/cuts-routes.test.ts › cutting without re-encoding › refuses, in words, pieces it cannot cut
+test: test/cuts-routes.test.ts › footage to cut › describes a clip: its length, picture, size and keyframes
+test: test/cuts-routes.test.ts › footage to cut › lists the videos in the uploads and the footage folders, newest first, without macOS's ._ files
+test: test/cuts-routes.test.ts › footage to cut › plays a clip to the page, a range at a time
+test: test/cuts-routes.test.ts › footage to cut › suggests the most colourful, moving stretches, measured on keyframes
+test: test/cuts-routes.test.ts › footage to cut › takes only folders that exist, by their full path or from the home folder
+test: test/cuts-routes.test.ts › footage to cut › touches nothing outside the uploads and footage folders, and nothing but videos
+test: test/cuts.test.ts › concatList and concatArgs › glues the pieces with ffmpeg's concat list, quotes and all, still without re-encoding
+test: test/cuts.test.ts › cutArgs › copies the picture and any sound from the keyframe, without re-encoding
+test: test/cuts.test.ts › freeName › keeps a free name and numbers a taken one
+test: test/cuts.test.ts › instagramMisfit › says what Instagram's publishing API will not take: over 1920 px wide or 25 Mbit/s
+test: test/cuts.test.ts › keyInterval › is the usual gap between keyframes, or null with fewer than two
+test: test/cuts.test.ts › keyframeAtOrBefore › is the last keyframe at or before the time, or the start
+test: test/cuts.test.ts › parseKeyframes › keeps the times of keyframe packets, in order, once each
+test: test/cuts.test.ts › planCuts › ends a piece at the end of the video when asked a little past it
+test: test/cuts.test.ts › planCuts › refuses, in words, pieces it cannot cut
+test: test/cuts.test.ts › planCuts › starts each piece on the keyframe at or before the asked start and ends it where asked
+test: test/cuts.test.ts › projectFile › is a LosslessCut project with the pieces as named segments
+test: test/demo-snapshot.test.ts › gives a post id without digits a three-comment thread
+test: test/demo-snapshot.test.ts › ignores replies and hiding for comments it does not know
+test: test/demo-snapshot.test.ts › produces the same demo account every time
+test: test/demo-snapshot.test.ts › resumes from a container without creating another
+test: test/demo-snapshot.test.ts › sums the same account totals every time
+test: test/demo.test.ts › DemoSource messaging › pretends to deliver messages and that everyone follows
+test: test/demo.test.ts › DemoSource › gives every post reach and a daily series of the requested length
+test: test/demo.test.ts › DemoSource › gives reels total watch time and feed posts follows and profile visits
+test: test/demo.test.ts › DemoSource › has conversations: one waiting for an answer, one too old to answer, one answered
+test: test/demo.test.ts › DemoSource › has demographics for every audience and key
+test: test/demo.test.ts › DemoSource › is not live and returns the same account every time
+test: test/demo.test.ts › DemoSource › keeps a reply and a hidden flag it was given
+test: test/demo.test.ts › DemoSource › publishes by creating a container once and returning a media id
+test: test/demo.test.ts › DemoSource › returns posts newest first, all in the past
+test: test/demo.test.ts › DemoSource › scales account totals with the period and varies them by day
+test: test/demo.test.ts › DemoSource › sums reach, visits and link taps over a period, more for a longer one
+test: test/exec.test.ts › exec › accepts the exit codes a tool uses for a valid answer
+test: test/exec.test.ts › exec › fails in words when the tool is missing
+test: test/exec.test.ts › exec › fails when the tool is killed, even when exit code 0 is accepted
+test: test/exec.test.ts › exec › fails with the tool's last words, or its exit code when it said nothing
+test: test/exec.test.ts › exec › returns what a tool prints
+test: test/followups.test.ts › freeDay › is null when every day up to the deadline has a reel
+test: test/followups.test.ts › freeDay › is the first day from today on with no reel, up to the deadline's day
+test: test/followups.test.ts › hitsToFollow › finds reels of the last two days at three times the norm or more, with their deadline
+test: test/followups.test.ts › hitsToFollow › marks safari, which stays outside the series, and a trial reel
+test: test/followups.test.ts › hitsToFollow › puts the strongest hit first
+test: test/funnels-routes.test.ts › funnel housekeeping › changes, exports and deletes a funnel
+test: test/funnels-routes.test.ts › funnel housekeeping › checks at most once a minute on its own
+test: test/funnels-routes.test.ts › funnel housekeeping › does nothing without active funnels
+test: test/funnels-routes.test.ts › funnel housekeeping › rejects an incomplete funnel
+test: test/funnels-routes.test.ts › funnels in live mode › answers in public and in Direct, then delivers the link once a follower replies
+test: test/funnels-routes.test.ts › funnels in live mode › answers messages in the order they were written
+test: test/funnels-routes.test.ts › funnels in live mode › does not ask about the follow when the funnel does not check it
+test: test/funnels-routes.test.ts › funnels in live mode › keeps the step when the link is refused, and delivers when Instagram cannot tell the follow
+test: test/funnels-routes.test.ts › funnels in live mode › leaves alone people of a funnel that is no longer live
+test: test/funnels-routes.test.ts › funnels in live mode › reads Direct with an overlap, so a message written during a round is answered next time, and none twice
+test: test/funnels-routes.test.ts › funnels in live mode › reads the same messages again after Instagram failed to give them
+test: test/funnels-routes.test.ts › funnels in live mode › records a refused message instead of failing the round
+test: test/funnels-routes.test.ts › funnels in live mode › refuses to simulate a reply in live mode
+test: test/funnels-routes.test.ts › funnels in live mode › remembers a message right at the edge of the overlap, so it is not answered twice
+test: test/funnels-routes.test.ts › funnels in test mode › catches comments with the keyword once, sending nothing, and shows what it would send
+test: test/funnels-routes.test.ts › funnels in test mode › checks right away on request, even just after a round
+test: test/funnels-routes.test.ts › funnels in test mode › lists templates, keeps only active funnels working and watches only chosen posts
+test: test/funnels-routes.test.ts › funnels in test mode › picks one of the public answers at random
+test: test/funnels-routes.test.ts › funnels in test mode › refuses to simulate a reply of someone not in the funnel
+test: test/funnels-routes.test.ts › funnels in test mode › skips the account's own comments and, with several funnels, posts a funnel does not watch
+test: test/funnels-routes.test.ts › funnels in test mode › walks a contact through the funnel by simulated replies
+test: test/funnels.test.ts › fill › puts the username and the link into a message
+test: test/funnels.test.ts › funnelStats › counts each step of the funnel
+test: test/funnels.test.ts › matches › finds a keyword as a whole word, whatever the case, punctuation or ё
+test: test/funnels.test.ts › matches › matches nothing without keywords or text
+test: test/funnels.test.ts › onComment › answers in public, then opens a conversation in Direct
+test: test/funnels.test.ts › onComment › skips the public answer when there is none
+test: test/funnels.test.ts › onReply › asks someone who does not follow to follow first, then delivers once they do
+test: test/funnels.test.ts › onReply › delivers the link to a follower
+test: test/funnels.test.ts › onReply › delivers without asking when the follow check is off or Instagram cannot tell
+test: test/funnels.test.ts › onReply › does nothing after delivery or without a Direct id
+test: test/funnels.test.ts › templates › are complete funnels a newcomer can start from
+test: test/gates-inventory.test.ts › inventory file › writes sorted unique lines under a comment and reads them back without comments or blank lines
+test: test/gates-inventory.test.ts › lost and added › reports what is new since the baseline
+test: test/gates-inventory.test.ts › lost and added › reports what the baseline had and the app no longer has, except what was retired
+test: test/gates-inventory.test.ts › routeItems › lists every method of every route and skips middleware
+test: test/gates-inventory.test.ts › testItems › names each test by its file under the root and its titles, and keeps the ones that did not pass apart
+test: test/gates-inventory.test.ts › uiItems › fails loudly when the front end no longer declares its pages, instead of listing nothing
+test: test/gates-inventory.test.ts › uiItems › lists the pages and the analytics views the front end can open
+test: test/gates-mutants.test.ts › changedSources › lists added, modified and renamed TypeScript sources the gates measure, not tests or deleted files
+test: test/gates-mutants.test.ts › parseAllowed › reads one accepted survivor per line, without the reason after ' # ' and without blank or comment lines
+test: test/gates-mutants.test.ts › survivorsOf › finds none in a snapshot where everything was killed
+test: test/gates-mutants.test.ts › survivorsOf › reads the mutants that survived, without their positions, which move with every edit
+test: test/gates-mutants.test.ts › unexplained › lists survivors no accepted line explains, one line explaining one survivor
+test: test/gates-mutants.test.ts › unexplained › only looks at the files that changed
+test: test/gates-run.test.ts › parseOptions › reads --quick and --record, and refuses anything else
+test: test/gates-run.test.ts › runGates › asks for a baseline when there is none
+test: test/gates-run.test.ts › runGates › does not mutate against failing tests
+test: test/gates-run.test.ts › runGates › fails dryer when it lists duplicate candidates, though dryer itself exits 0
+test: test/gates-run.test.ts › runGates › fails on a failing command and still reports the rest
+test: test/gates-run.test.ts › runGates › fails on a survivor nobody explained, and on a mutator that could not run
+test: test/gates-run.test.ts › runGates › fails on spec problems and names where they are
+test: test/gates-run.test.ts › runGates › fails when something the app could do is gone, unless a spec retired it
+test: test/gates-run.test.ts › runGates › knows the eval suites by their file names
+test: test/gates-run.test.ts › runGates › mutates only the changed sources and accepts survivors written down as equivalent
+test: test/gates-run.test.ts › runGates › notes what is new, and records it only when asked and nothing was lost
+test: test/gates-run.test.ts › runGates › runs every gate in order and passes when all of them pass
+test: test/gates-run.test.ts › runGates › skips the mutator in a quick run and says that is not a gate pass
+test: test/gates-specs.test.ts › checkSpecs › accepts a test that carries the criterion's id in its title, but not a longer id that starts the same
+test: test/gates-specs.test.ts › checkSpecs › accepts only contracts that were seen to hold, and names unknown ones
+test: test/gates-specs.test.ts › checkSpecs › asks each kind of verification for its own proof
+test: test/gates-specs.test.ts › checkSpecs › carries the problems found while reading
+test: test/gates-specs.test.ts › checkSpecs › names every reference that points at nothing
+test: test/gates-specs.test.ts › checkSpecs › passes criteria whose proof exists and stops on a contract nobody has seen hold
+test: test/gates-specs.test.ts › checkSpecs › refuses an id used twice, across specs too
+test: test/gates-specs.test.ts › parseSpec › reads contracts from the table, skipping its head
+test: test/gates-specs.test.ts › parseSpec › reads criteria only from the Criteria section, with their verification and the lines under them
+test: test/gates-specs.test.ts › parseSpec › reads retired items with their reasons
+test: test/gates-specs.test.ts › parseSpec › reports criteria, references, contracts and retired lines it cannot read
+test: test/graph.test.ts › GraphSource edges › asks for daily values up to the start of today
+test: test/graph.test.ts › GraphSource edges › builds the upload address itself when Instagram does not return one
+test: test/graph.test.ts › GraphSource edges › fills defaults for a sparse profile and post
+test: test/graph.test.ts › GraphSource edges › gives up after 60 polls of a container that never finishes
+test: test/graph.test.ts › GraphSource edges › keeps a zero total, skips unknown metrics and metrics without a value
+test: test/graph.test.ts › GraphSource edges › names the container and status when a failed container has no message
+test: test/graph.test.ts › GraphSource edges › reads an empty daily series and a comment without replies
+test: test/graph.test.ts › GraphSource edges › refreshes the token without a bearer header
+test: test/graph.test.ts › GraphSource edges › stops paging once it has the limit, and when there is no next page
+test: test/graph.test.ts › GraphSource reading › adds follows and profile visits for a feed post, asked separately
+test: test/graph.test.ts › GraphSource reading › adds skip rate and watch time for a reel, asked separately and normalized
+test: test/graph.test.ts › GraphSource reading › does not swallow a network failure of the reel metrics
+test: test/graph.test.ts › GraphSource reading › follows paging until it has enough posts
+test: test/graph.test.ts › GraphSource reading › keeps a feed post's insights when Instagram rejects follows and visits
+test: test/graph.test.ts › GraphSource reading › keeps the views of a reel when Instagram rejects the reel metrics
+test: test/graph.test.ts › GraphSource reading › reads Direct conversations as threads with the other person, the account's own messages marked
+test: test/graph.test.ts › GraphSource reading › reads an account sum without a breakdown, missing as zero
+test: test/graph.test.ts › GraphSource reading › reads an account total split by a breakdown
+test: test/graph.test.ts › GraphSource reading › reads an empty breakdown as no values
+test: test/graph.test.ts › GraphSource reading › reads comments with their replies
+test: test/graph.test.ts › GraphSource reading › reads daily account values
+test: test/graph.test.ts › GraphSource reading › reads each audience's demographics for this month
+test: test/graph.test.ts › GraphSource reading › reads post insights and retries with the safe metric set when Instagram rejects one
+test: test/graph.test.ts › GraphSource reading › reads the profile with a bearer token and maps it to the domain
+test: test/graph.test.ts › GraphSource reading › rejects a response that does not have the expected shape
+test: test/graph.test.ts › GraphSource reading › turns an Instagram error body into an InstagramError with its message
+test: test/graph.test.ts › GraphSource writing › does not publish twice when the container is already published
+test: test/graph.test.ts › GraphSource writing › fails when processing ends in an error
+test: test/graph.test.ts › GraphSource writing › publishes a carousel from child containers
+test: test/graph.test.ts › GraphSource writing › publishes an image: container, wait until finished, publish
+test: test/graph.test.ts › GraphSource writing › refreshes the long-lived token
+test: test/graph.test.ts › GraphSource writing › replies to a comment and hides one
+test: test/graph.test.ts › GraphSource writing › resumes from an existing container instead of creating a second one
+test: test/graph.test.ts › GraphSource writing › sends the co-authors of a photo and of a carousel, not of its items
+test: test/graph.test.ts › GraphSource writing › sends the cover frame and the co-authors of a reel, and nothing of them when not given
+test: test/graph.test.ts › GraphSource writing › uploads a reel from a local file with the resumable protocol
+test: test/graph.test.ts › messaging › answers a comment privately and learns the person's Direct id
+test: test/graph.test.ts › messaging › asks whether a person follows the account, and says null when Instagram does not tell
+test: test/graph.test.ts › messaging › reads people's messages from a moment on, not its own
+test: test/graph.test.ts › messaging › writes to a person in Direct
+test: test/graph.test.ts › names the container when Instagram sends an empty error status
+test: test/graph.test.ts › parseExtraInsights › prefers a total of zero, reads a total without values and ignores other metrics
+test: test/graph.test.ts › reads whether a reel was shared to followers' feed
+test: test/graph.test.ts › trial reels › sends no trial_params for an ordinary reel
+test: test/graph.test.ts › trial reels › sends trial_params instead of share_to_feed for a trial reel
+test: test/hashtags.test.ts › hashtagRows › breaks ties by how many posts carried the tag, and puts a tag without a lift last
+test: test/hashtags.test.ts › hashtagRows › compares the posts with a tag to the posts without it
+test: test/hashtags.test.ts › hashtagRows › counts shares alone or saves alone towards the rate
+test: test/hashtags.test.ts › hashtagRows › has no lift without other posts to compare with
+test: test/hashtags.test.ts › hashtagRows › orders reliable tags by lift above a rare one, whatever order they came in
+test: test/hashtags.test.ts › hashtagRows › puts a reliable tag above a rare one with a bigger lift, and a tag without a lift below a zero one
+test: test/hashtags.test.ts › hashtagRows › puts reliable tags first, by lift, and marks tags of one or two posts
+test: test/hashtags.test.ts › hashtagsOf › finds each tag once, in lower case, letters of any script
+test: test/hashtags.test.ts › tagCountBands edges › puts 1 and 5 tags in 1–5, 6 and 10 in 6–10, 11 in 11+
+test: test/hashtags.test.ts › tagCountBands › lines up posts by how many tags they carry
+test: test/inbox.test.ts › inboxItems › closes the window exactly 24 hours after the person's last message
+test: test/inbox.test.ts › inboxItems › knows when Instagram no longer lets the account answer in Direct
+test: test/inbox.test.ts › inboxItems › leaves out the account's own comments and empty conversations, and reads messages in time order
+test: test/inbox.test.ts › inboxItems › puts a conversation's messages in time order, however they come
+test: test/inbox.test.ts › inboxItems › puts comments and conversations in one list, newest first
+test: test/insight-routes.test.ts › ROI tab and the ledger › counts nothing for a number Instagram refuses
+test: test/insight-routes.test.ts › ROI tab and the ledger › takes a currency, deletes an entry and refuses what it cannot read
+test: test/insight-routes.test.ts › ROI tab and the ledger › weighs what was entered against what Instagram counted
+test: test/insight-routes.test.ts › hashtags tab › lines up the period's hashtags and how many tags posts carry
+test: test/insight-routes.test.ts › one inbox › answers in Direct only when asked, with text
+test: test/insight-routes.test.ts › one inbox › puts comments and Direct together, newest first
+test: test/insight-routes.test.ts › one inbox › says why Direct is missing, and keeps the comments
+test: test/insight-routes.test.ts › one post up close › refuses a post it does not have
+test: test/insight-routes.test.ts › one post up close › sets the post against the norm, places it, and shows its money
+test: test/live-runs.test.ts › page version › changes when a page file changes, so an open page knows to reload
+test: test/live-runs.test.ts › runs still working on the server › are marked running until Claude answers, so a reloaded page can follow them
+test: test/losslesscut.test.ts › LosslessCut › gives up on the API after twenty seconds
+test: test/losslesscut.test.ts › LosslessCut › hands the file to an app already open without its API, and says it is not linked
+test: test/losslesscut.test.ts › LosslessCut › is there only when the app is installed
+test: test/losslesscut.test.ts › LosslessCut › opens a file in an app already listening, over its API
+test: test/losslesscut.test.ts › LosslessCut › starts the app with its API on, the file open, and waits until it answers
+test: test/losslesscut.test.ts › LosslessCut › waits for the next export and reads the files it wrote, none when it failed
+test: test/media.test.ts › Media › compiles the text tool once, then renders text images with it
+test: test/media.test.ts › Media › downloads a file, and says so when the server refuses
+test: test/media.test.ts › Media › lists the keyframes from the packets, without decoding
+test: test/media.test.ts › Media › measures a track's rhythm with librosa through a WAV, and reports no librosa as null
+test: test/media.test.ts › Media › measures long footage on its keyframes only, decoded by the graphics chip
+test: test/media.test.ts › Media › measures motion, colour and cuts in one ffmpeg pass
+test: test/media.test.ts › Media › probes with ffprobe
+test: test/media.test.ts › Media › rebuilds the text tool when its source changed after the last build
+test: test/media.test.ts › Media › renders with ffmpeg
+test: test/media.test.ts › Media › takes one small frame per moment
+test: test/media.test.ts › Media › transcribes through a 16 kHz WAV, and reports no speech tool as null
+test: test/media.test.ts › parseProbe › reads size, length and whether there is sound
+test: test/media.test.ts › parseProbe › rejects a file without video
+test: test/metrics.test.ts › bestTimes › scores weekday x hour slots by the median engagement of posts in them
+test: test/metrics.test.ts › bestTimes › skips posts without reach
+test: test/metrics.test.ts › engagementRate › is likes + comments + saves + shares over reach
+test: test/metrics.test.ts › engagementRate › is null when reach is unknown or zero
+test: test/metrics.test.ts › growth › turns daily follower counts into day-over-day change
+test: test/metrics.test.ts › median › is null for an empty list
+test: test/metrics.test.ts › median › is the middle value of an odd list and the mean of the middle pair of an even one
+test: test/metrics.test.ts › rankPosts › falls back to reach, then likes, when views are missing
+test: test/metrics.test.ts › rankPosts › ranks by outlier multiple of views over the account median, best first
+test: test/oauth.test.ts › authorizeUrl › asks Instagram for a code with every scope the app uses
+test: test/oauth.test.ts › codeFromRedirect › accepts the bare code too
+test: test/oauth.test.ts › codeFromRedirect › explains a refusal and an address without a code
+test: test/oauth.test.ts › codeFromRedirect › takes the code from the pasted address, without Instagram's trailing #_
+test: test/oauth.test.ts › exchangeCode › reports Instagram's message when the code is rejected
+test: test/oauth.test.ts › exchangeCode › reports a failed long-token exchange
+test: test/oauth.test.ts › exchangeCode › trades the code for a short token, then for a 60-day token
+test: test/playbook.test.ts › breakoutChanceForSkip › is the lowest band from 70% up
+test: test/playbook.test.ts › breakoutChanceForSkip › reads the skip-rate band table
+test: test/playbook.test.ts › describePlaybook › appends the user's own copy of the book when there is one
+test: test/playbook.test.ts › describePlaybook › summarises every rule for the skills
+test: test/playbook.test.ts › lintCaption › flags a blank caption
+test: test/playbook.test.ts › lintCaption › flags more than five hashtags and none at all
+test: test/playbook.test.ts › lintCaption › suggests a number in the first line
+test: test/playbook.test.ts › lintCaption › wants one ask for save, send or follow, and says comment/link asks do not help
+test: test/playbook.test.ts › lintOpening › counts eight words as short enough
+test: test/playbook.test.ts › lintOpening › flags a greeting, a long line, and a sales pitch
+test: test/playbook.test.ts › lintOpening › suggests a number when the line has none, and passes a short specific line
+test: test/playbook.test.ts › scorePosts › scores every reel against the account's median views and median skip rate
+test: test/playbook.test.ts › scorePosts › works without views or skip rates
+test: test/playbook.test.ts › scoreReel › asks for a follow-up within 48 hours when both numbers are strong or the reel hit 3x
+test: test/playbook.test.ts › scoreReel › calls 5x a breakout and under 3x normal
+test: test/playbook.test.ts › scoreReel › computes the three scorecard numbers
+test: test/playbook.test.ts › scoreReel › leaves numbers out when Instagram did not give them
+test: test/playbook.test.ts › scoreReel › puts a reel with skip under 35% on the remake list
+test: test/playbook.test.ts › scoreReel › says the opening is the problem when skip is above 45% or above the account's normal
+test: test/playbook.test.ts › scoreReel › says the payoff is the problem when the opening holds but few people send it
+test: test/playbook.test.ts › scorecard edges › does not call exactly 45% skip a broken opening, nor exactly 35% a remake
+test: test/playbook.test.ts › scorecard edges › keeps a zero as a measured zero, not as missing
+test: test/playbook.test.ts › scorecard edges › states the thresholds as percents for the skills
+test: test/plugin-scripts.test.ts › beats › times each line of a script and notes what to fix
+test: test/plugin-scripts.test.ts › caption › shows what the feed shows before 'more' and checks the caption
+test: test/plugin-scripts.test.ts › detect › scores five checks and gives a verdict
+test: test/plugin-scripts.test.ts › failures › says in words when the script cannot run
+test: test/plugin-scripts.test.ts › hookscore › returns a list for a single hook too, and nothing for no hooks
+test: test/plugin-scripts.test.ts › hookscore › scores each hook line, strongest first stays in input order
+test: test/plugin-scripts.test.ts › humanize › cleans the machine fingerprint and lists what it changed and what it only flags
+test: test/plugin-scripts.test.ts › humanize › leaves a clean text as it is
+test: test/postreport.test.ts › comparisons › has no ratio against a zero norm
+test: test/postreport.test.ts › comparisons › sets a reel's numbers against the median of the other reels
+test: test/postreport.test.ts › comparisons › takes a feed post's own numbers, follows and visits among them
+test: test/postreport.test.ts › growthCurve › has nothing for a post the app never recorded
+test: test/postreport.test.ts › growthCurve › reads the post's views at each age and the other posts' median at the same age
+test: test/postreport.test.ts › rank › places a reel by views among reels, a feed post by reach among feed posts
+test: test/profile.test.ts › findings › says nothing of a rate it cannot take
+test: test/profile.test.ts › findings › says only what the numbers allow
+test: test/profile.test.ts › findings › says where the account loses people, with its own numbers
+test: test/profile.test.ts › findings › speaks of a 30% change exactly, up or down
+test: test/profile.test.ts › findings › speaks of growth too, and keeps quiet about small changes
+test: test/profile.test.ts › funnelSteps › leaves a rate out when a number is missing or zero
+test: test/profile.test.ts › funnelSteps › takes each step as a share of the one it comes from
+test: test/profile.test.ts › linkHint › is quiet for the same name, a plain site or no link
+test: test/profile.test.ts › linkHint › notices a link to an account under another name
+test: test/profile.test.ts › pinnedPicks › picks the posts that beat the norm most, safari aside
+test: test/profile.test.ts › profile versions in the store › keeps a new version only when the name, bio or link changed
+test: test/profile.test.ts › the ledger in the store › keeps entries in date order and removes one
+test: test/profile.test.ts › versionWindows › gives each version of the profile its time, at most the last 30 days of it
+test: test/reelsai.test.ts › frameTimes › adds even a single frame after the opening
+test: test/reelsai.test.ts › frameTimes › adds nothing after the opening when the video ends right after it
+test: test/reelsai.test.ts › frameTimes › looks closely at the first three seconds, then evenly to the end
+test: test/reelsai.test.ts › frameTimes › stays inside a short video
+test: test/reelsai.test.ts › parseJsonAnswer › reads JSON even inside a fenced block or after words
+test: test/reelsai.test.ts › parseJsonAnswer › says in words when the answer is not the JSON asked for
+test: test/reelsai.test.ts › pickForReview › counts a reel posted exactly 90 days ago
+test: test/reelsai.test.ts › pickForReview › leaves out trial reels, feed posts, old reels and reels without views
+test: test/reelsai.test.ts › pickForReview › needs at least three reels
+test: test/reelsai.test.ts › pickForReview › takes the top, middle and bottom reels of the period by views
+test: test/reelsai.test.ts › prompts › asks about one reel with its numbers, caption and frames, for JSON in Russian
+test: test/reelsai.test.ts › prompts › asks for the strongest three seconds
+test: test/reelsai.test.ts › prompts › asks to compare the groups
+test: test/reelsai.test.ts › prompts › gives Claude the measured shots and speech, when measured
+test: test/rhythm.test.ts › bestStart › only starts where the whole reel fits, and from the start when it never does
+test: test/rhythm.test.ts › bestStart › opens on the drop: where the track turns loud, over a part that was loud all along
+test: test/rhythm.test.ts › bestStart › starts the track where the reel's cuts fall on beats
+test: test/rhythm.test.ts › bestStart › takes cuts on beats over a slightly louder part
+test: test/rhythm.test.ts › bestStart › weighs cuts on beats as a share of the reel's cuts, so one missed cut does not outweigh a much louder part
+test: test/rhythm.test.ts › bestStart › weighs the whole reel's length, not only how it opens
+test: test/rhythm.test.ts › clock › reads seconds as minutes and seconds, the way Instagram's music picker shows them
+test: test/rhythm.test.ts › loudness › counts only the moments inside the track, and none as zero
+test: test/rhythm.test.ts › loudness › is the mean loudness of the moments from the start up to, not including, the end
+test: test/rhythm.test.ts › onBeat › counts the moments that land within 0.07 s of a beat
+test: test/rhythm.test.ts › rhythmNote › says where the track starts, its tempo and how many cuts land on a beat
+test: test/rhythm.test.ts › rhythmNote › says why the track starts from the beginning when the rhythm was not measured
+test: test/roi.test.ts › postRoi › is what was spent and earned on one post, and what a thousand of its views cost
+test: test/roi.test.ts › roi › adds up entries of one category
+test: test/roi.test.ts › roi › counts an entry on the period's last day
+test: test/roi.test.ts › roi › has no ratio without spend or without results
+test: test/roi.test.ts › roi › weighs the period's spend against its income and against what Instagram counted
+test: test/scheduler.test.ts › Scheduler › after a crash mid-publish, resumes with the saved container instead of creating a new one
+test: test/scheduler.test.ts › Scheduler › cancels a scheduled post and retries a failed one
+test: test/scheduler.test.ts › Scheduler › does not publish twice when two ticks overlap
+test: test/scheduler.test.ts › Scheduler › lists posts by due time
+test: test/scheduler.test.ts › Scheduler › moves only a post that is still scheduled
+test: test/scheduler.test.ts › Scheduler › publishes a post once it is due, and not before
+test: test/scheduler.test.ts › Scheduler › records the error when publishing fails
+test: test/scheduler.test.ts › Store › keeps settings and one follower count per day
+test: test/scheduler.test.ts › Store › keeps view snapshots per post in time order, one per moment
+test: test/signals.test.ts › bestWindows › never overlaps two stretches, and lets them touch
+test: test/signals.test.ts › bestWindows › offers the most colourful, moving stretches of the asked length, in time order, up to the count
+test: test/signals.test.ts › bestWindows › offers the whole of a clip shorter than a stretch, and nothing of an empty one
+test: test/signals.test.ts › bestWindows › starts as early as the clip's first second, and no later than the last start that still fits
+test: test/signals.test.ts › hookCandidates › counts cuts from the first second to the last start, and keeps candidates exactly two seconds apart
+test: test/signals.test.ts › hookCandidates › has nothing to offer in a reel too short to move its opening
+test: test/signals.test.ts › hookCandidates › keeps to the limit, cuts first
+test: test/signals.test.ts › hookCandidates › offers each shot's start and the most colourful, moving moments, a few seconds apart
+test: test/signals.test.ts › hookCandidates › spreads over a single long shot when there are no cuts
+test: test/signals.test.ts › hookCandidates › still offers the one possible start of a reel just long enough
+test: test/signals.test.ts › hookCandidates › takes the best window, wherever it is, up to the last start that still fits
+test: test/signals.test.ts › parseSignals › drops a frame that lacks any one of the three stats
+test: test/signals.test.ts › parseSignals › reads each frame's time, motion, colour, brightness and scene cut
+test: test/signals.test.ts › parseSignals › skips lines before the first frame and frames without stats
+test: test/signals.test.ts › videoFacts › counts the shots from the cuts
+test: test/signals.test.ts › windowScore › can measure a longer stretch
+test: test/signals.test.ts › windowScore › is the mean colour and motion of the three seconds from the start, each against the peak
+test: test/slots.test.ts › moveInQueue › changes nothing at either end or for an unknown post
+test: test/slots.test.ts › moveInQueue › moves the first post down
+test: test/slots.test.ts › moveInQueue › swaps a post's time with its neighbour's
+test: test/slots.test.ts › nextFreeSlots › orders unsorted times and gives nothing without times
+test: test/slots.test.ts › nextFreeSlots › reads local times in the machine's zone
+test: test/slots.test.ts › nextFreeSlots › reads local times in the machine's zone, and UTC times in UTC, whatever the machine's zone
+test: test/slots.test.ts › nextFreeSlots › skips slots that are already taken, and a slot exactly at the moment
+test: test/slots.test.ts › nextFreeSlots › takes the next daily slots after a moment, today first
+test: test/slots.test.ts › repack › leaves the queue alone when there are no slots
+test: test/slots.test.ts › repack › moves the queue, in its order, into the next slots after a moment
+test: test/text-routes.test.ts › text tools without Claude › humanizes a text
+test: test/text-routes.test.ts › text tools without Claude › lists posts without hook scores when Python is missing
+test: test/text-routes.test.ts › text tools without Claude › rejects empty or oversized input
+test: test/text-routes.test.ts › text tools without Claude › reviews a caption with search terms
+test: test/text-routes.test.ts › text tools without Claude › scores hook lines
+test: test/text-routes.test.ts › text tools without Claude › scores how machine-written a text looks
+test: test/text-routes.test.ts › text tools without Claude › scores the first line of each post in the posts list
+test: test/text-routes.test.ts › text tools without Claude › times a script against a target length
+test: test/topics.test.ts › extractTerms › lists each term once, a hashtag and its plain word together
+test: test/topics.test.ts › extractTerms › reads hashtags and content words, skips stopwords, mentions and links
+test: test/topics.test.ts › indexTopics › keeps topics found in at least two posts and in no more than 60% of them
+test: test/topics.test.ts › indexTopics › labels a topic with its most common written form
+test: test/topics.test.ts › indexTopics › merges topics whose posts mostly overlap
+test: test/topics.test.ts › indexTopics › merges words that always appear in the same posts into one topic
+test: test/topics.test.ts › stem › drops an English plural s
+test: test/topics.test.ts › stem › gives Russian word forms one key and keeps at least four letters
+test: test/topics.test.ts › topic edges › drops the plural s only from words longer than four letters
+test: test/topics.test.ts › topic edges › labels a topic with its most frequent form, ties broken alphabetically
+test: test/topics.test.ts › topic edges › merges a term into a bigger one at exactly 60% overlap, the bigger one leading
+test: test/trials.test.ts › accountTrials › ignores reels whose feed sharing Instagram did not report
+test: test/trials.test.ts › accountTrials › lists reels kept from followers as trials, and our own trial reels that reached followers as graduated, newest first
+test: test/trials.test.ts › accountTrials › measures each against the account's median views
+test: test/trials.test.ts › publishedMediaIds › takes media ids only from posts that were published
+test: test/variants-routes.test.ts › Reels AI › counts the cuts after the first frame only
+test: test/variants-routes.test.ts › Reels AI › has Claude look at frames of the best, middle and worst reels, then compare them
+test: test/variants-routes.test.ts › Reels AI › reports reels it cannot see instead of guessing
+test: test/variants-routes.test.ts › Reels AI › tells Claude whether the reel has speech: none without a sound track or words, yes with words
+test: test/variants-routes.test.ts › after a variant is made › deletes a variant with its file, or without it when the file is already gone
+test: test/variants-routes.test.ts › after a variant is made › keeps an emptied caption empty
+test: test/variants-routes.test.ts › after a variant is made › picks reels on its own, skipping skip words, used reels and reels without video
+test: test/variants-routes.test.ts › after a variant is made › queues it as a trial reel with the source's caption, once
+test: test/variants-routes.test.ts › after a variant is made › queues it with a new first line when one is given
+test: test/variants-routes.test.ts › making variants › fails in words when Instagram gives no video and none was uploaded
+test: test/variants-routes.test.ts › making variants › measures a track again once it was replaced, and knows nothing of tracks not in the library
+test: test/variants-routes.test.ts › making variants › needs a track from the library for a new sound
+test: test/variants-routes.test.ts › making variants › opens with the moment Claude picks from the frames
+test: test/variants-routes.test.ts › making variants › puts the caption's first sentence on screen when there is no speech recognition
+test: test/variants-routes.test.ts › making variants › rejects an empty or unknown kind
+test: test/variants-routes.test.ts › making variants › remembers the opening Claude picked for a reel until a new video is uploaded
+test: test/variants-routes.test.ts › making variants › says when librosa is not installed instead of a rhythm
+test: test/variants-routes.test.ts › making variants › starts a new track on the drop, with the reel's cuts on beats, measuring each track once
+test: test/variants-routes.test.ts › making variants › subtitles the speech when whisper is installed
+test: test/variants-routes.test.ts › making variants › turns the on-screen text with a picture turned clockwise, and remembers that for the reel
+test: test/variants-routes.test.ts › variant candidates › lists mature grid reels with suggestions and whether their video is at hand
+test: test/variants-routes.test.ts › variant candidates › measures each reel against the account's median views and normal skip rate
+test: test/variants-routes.test.ts › variant candidates › refuses an upload for an id that is not a media id
+test: test/variants-store.test.ts › reel analyses in the store › keeps the latest analysis per reel
+test: test/variants-store.test.ts › variants in the store › adds a variant as pending and updates it through rendering
+test: test/variants-store.test.ts › variants in the store › lists newest first, knows which reels were used and deletes
+test: test/variants-store.test.ts › variants in the store › refuses a status outside the known ones
+test: test/variants.test.ts › hookWindow › takes three seconds from the chosen moment, kept inside the video
+test: test/variants.test.ts › pickCandidates › counts a reel exactly three days old as mature and ranks an unknown multiple below zero
+test: test/variants.test.ts › pickCandidates › takes mature grid reels, best first, leaving out used ones and skip words
+test: test/variants.test.ts › renderPlan › accepts a hook half a second in
+test: test/variants.test.ts › renderPlan › moves the chosen three seconds to the front and keeps the sound running
+test: test/variants.test.ts › renderPlan › overlays each text image only while its line is on screen
+test: test/variants.test.ts › renderPlan › puts a new track under the video, from where its rhythm says, fading out at the end
+test: test/variants.test.ts › renderPlan › refuses a hook that is already at the start
+test: test/variants.test.ts › renderPlan › shrinks the reel onto a blurred copy of itself on a 9:16 canvas
+test: test/variants.test.ts › renderPlan › speeds a reel up by 15% with its sound
+test: test/variants.test.ts › renderPlan › turns the text clockwise with a picture that was turned clockwise, keeping its place on the picture
+test: test/variants.test.ts › subtitlePlan › gives up in words with neither speech nor caption text
+test: test/variants.test.ts › subtitlePlan › puts the caption's first sentence on screen when there is no speech, and says why
+test: test/variants.test.ts › subtitlePlan › subtitles real speech and counts its lines in Russian
+test: test/variants.test.ts › suggestKinds › adds pacing for short watch time and a new sound when the library has tracks
+test: test/variants.test.ts › suggestKinds › judges by views when the skip rate is unknown, and says why
+test: test/variants.test.ts › suggestKinds › suggests a new opening when viewers skip more than usual
+test: test/variants.test.ts › suggestKinds › suggests a reshare when the hook already works
+test: test/variants.test.ts › text events › drops whisper's notes for music and sounds, which are not speech
+test: test/variants.test.ts › text events › leaves the full stop off the end of a line on screen, but not an ellipsis or a question
+test: test/variants.test.ts › text events › makes a title from the caption's first sentence for a reel without speech
+test: test/variants.test.ts › text events › turns speech into caption events and drops empty ones
+test: test/virality.test.ts › analyze › finds the account's winning and losing topics
+test: test/virality.test.ts › analyze › gives every topic and trait up to three example posts, best first
+test: test/virality.test.ts › analyze › links every tip that is about posts to those posts
+test: test/virality.test.ts › analyze › offers old breakouts a second life
+test: test/virality.test.ts › analyze › reports posts of the last two weeks at 3× or more as a hot streak, biggest first, with a 48-hour follow-up
+test: test/virality.test.ts › analyze › seeds a niche research request with the account's own topics
+test: test/virality.test.ts › analyze › turns the findings into recommendations
+test: test/virality.test.ts › format traits › counts Saturday as the weekend
+test: test/virality.test.ts › format traits › counts hashtags as none, one to five, six or more
+test: test/virality.test.ts › format traits › splits captions at 125 characters
+test: test/virality.test.ts › groupLift with a zero › ignores a post with no views
+test: test/virality.test.ts › groupLift › is ×1 with no posts and pulls a single lucky post toward ×1
+test: test/virality.test.ts › headline › keeps 60 characters, cuts longer lines to 57 and an ellipsis, names an empty caption
+test: test/virality.test.ts › hot streak and second life › includes a 3× post exactly 14 days old, biggest first
+test: test/virality.test.ts › hot streak and second life › offers breakouts at least 60 days old a second life, biggest first
+test: test/virality.test.ts › hot streak and second life › puts a young post with a strong pace on the hot streak by its pace
+test: test/virality.test.ts › level › has its boundaries at 35, 55 and 75
+test: test/virality.test.ts › nicheBrief boundaries › puts a topic at exactly ×1 among the working ones and the first weaker one among the others
+test: test/virality.test.ts › normals › is the median of posts older than 48 hours, per surface and overall
+test: test/virality.test.ts › recommend › asks for a stronger opening when more than 45% skip, counting only reels that report it
+test: test/virality.test.ts › recommend › asks for shares below 1 per 55 likes
+test: test/virality.test.ts › recommend › compares the best and worst option of a trait group when they differ by 1.3× or more
+test: test/virality.test.ts › recommend › follows up the two hottest posts, naming up to three of their topics
+test: test/virality.test.ts › recommend › lists falling topics at ×0.8 or less with three posts or more
+test: test/virality.test.ts › recommend › lists winning topics from ×1.3 and the ones not posted for 21 days or more
+test: test/virality.test.ts › recommend › names the age of a second-life post in days
+test: test/virality.test.ts › recommend › says nothing without findings
+test: test/virality.test.ts › score arithmetic › adds the points of every driver to 50
+test: test/virality.test.ts › score arithmetic › calls exactly 5× normal a breakout
+test: test/virality.test.ts › score arithmetic › keeps the raw rates as driver values
+test: test/virality.test.ts › score arithmetic › never goes below 0
+test: test/virality.test.ts › score arithmetic › rounds points to one decimal
+test: test/virality.test.ts › score arithmetic › smooths a zero rate against the account's rate
+test: test/virality.test.ts › scorePosts › explains the score through its drivers
+test: test/virality.test.ts › scorePosts › judges a young post by its pace against other posts at the same age
+test: test/virality.test.ts › scorePosts › leaves pace empty with fewer than three comparable posts
+test: test/virality.test.ts › scorePosts › measures views against the account's normal and flags 5× as a breakout
+test: test/virality.test.ts › scorePosts › ranks a post that beats normal on views, shares, saves and skip above a typical one, and a flop below
+test: test/virality.test.ts › scoring without a normal › counts comments per like with at least one like, and saves only with reach
+test: test/virality.test.ts › scoring without a normal › gives no points to a signal that has nothing to compare with
+test: test/virality.test.ts › scoring without a normal › scores skip rate against the playbook: 57% is 0, 30% is +10, capped at -10 and +15
+test: test/virality.test.ts › the normal › counts a post exactly 48 hours old as mature, for views and for rates
+test: test/virality.test.ts › the normal › takes the 20 newest mature posts, in whatever order they come
+test: test/virality.test.ts › topic trends › counts only mature posts and knows when the topic was last used
+test: test/virality.test.ts › topic trends › names the trend of each topic: last 30 days against before
+test: test/virality.test.ts › topic trends › orders topics by lift, then by number of posts
+test: test/virality.test.ts › topic trends › reports the share of breakouts among rated posts and sorts posts by score
+test: test/virality.test.ts › traitsOf › names surface, caption length, hashtag count, weekday and opening
+test: test/virality.test.ts › view history › judges a mature post by views even when it has a pace
+test: test/virality.test.ts › view history › pace › leaves out a post with no views yet at that age, and keeps one with a single view
+test: test/virality.test.ts › view history › pace › needs three other posts that reached the same age
+test: test/virality.test.ts › view history › reads unsorted snapshots, exact at a snapshot and at posting time
+test: test/virality.test.ts › view history › takes velocity from the last two snapshots in time order
+test: test/virality.test.ts › viewsAtAge › interpolates between snapshots, starting from zero at posting time
+test: test/vision.test.ts › askWithFiles › AI-01 reads only the user's settings, not the repository's notes for coding agents
+test: test/vision.test.ts › askWithFiles › lets Claude read files in a folder and returns its answer
+test: test/vision.test.ts › askWithFiles › reports a claude binary that cannot start
+test: test/vision.test.ts › askWithFiles › turns Claude's error and a failed run into errors
+test: test/voice.test.ts › voiceFields › counts a field as filled only with a real answer, not a hint in parentheses
+test: test/voice.test.ts › voiceFields › finds every field under a section with its line
+test: test/voice.test.ts › voiceFields › keeps a numbered item at the margin apart from the field above it
+test: test/voice.test.ts › voiceFields › reads an empty profile as having no fields
+view: audience
+view: content
+view: growth
+view: hashtags
+view: posts
+view: reach
+view: reels
+view: reels-ai
+view: roi
+view: timing

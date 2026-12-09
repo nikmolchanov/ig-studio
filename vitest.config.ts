@@ -7,7 +7,7 @@ export default defineConfig({
     env: { TZ: "UTC" },
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      include: ["src/**/*.ts", "gates/**/*.ts"],
       reporter: ["text-summary", "lcov"],
     },
   },

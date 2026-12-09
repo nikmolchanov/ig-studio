@@ -25,7 +25,7 @@ function answerOf(stdout: string, stderr: string, code: number | null): string {
 
 export function askWithFiles({ claudeBin, cwd, prompt, spawn = defaultSpawn }: AskOptions): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(claudeBin, ["-p", prompt, "--strict-mcp-config", "--allowedTools", "Read", "--output-format", "json"], { cwd });
+    const child = spawn(claudeBin, ["-p", prompt, "--strict-mcp-config", "--setting-sources", "user", "--allowedTools", "Read", "--output-format", "json"], { cwd });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));

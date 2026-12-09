@@ -12,7 +12,8 @@
     "dev": "node --watch src/server/main.ts",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "gates": "node gates/main.ts"
   },
   "dependencies": {
     "express": "^5.1.0",

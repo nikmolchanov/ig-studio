@@ -23,7 +23,15 @@ describe("askWithFiles", () => {
   it("lets Claude read files in a folder and returns its answer", async () => {
     const { spawn, calls } = fakeSpawn(JSON.stringify({ type: "result", is_error: false, result: '{"start": 8}' }));
     expect(await askWithFiles({ spawn, claudeBin: "claude", cwd: "/frames", prompt: "Look" })).toBe('{"start": 8}');
-    expect(calls).toEqual([{ bin: "claude", cwd: "/frames", args: ["-p", "Look", "--strict-mcp-config", "--allowedTools", "Read", "--output-format", "json"] }]);
+    expect(calls).toEqual([
+      { bin: "claude", cwd: "/frames", args: ["-p", "Look", "--strict-mcp-config", "--setting-sources", "user", "--allowedTools", "Read", "--output-format", "json"] },
+    ]);
+  });
+
+  it("AI-01 reads only the user's settings, not the repository's notes for coding agents", async () => {
+    const { spawn, calls } = fakeSpawn(JSON.stringify({ type: "result", is_error: false, result: "ok" }));
+    await askWithFiles({ spawn, claudeBin: "claude", cwd: "/repo/data/frames", prompt: "Look" });
+    expect(calls[0]!.args[calls[0]!.args.indexOf("--setting-sources") + 1]).toBe("user");
   });
 
   it("turns Claude's error and a failed run into errors", async () => {
