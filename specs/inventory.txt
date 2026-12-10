@@ -212,6 +212,7 @@ test: test/app.test.ts › playbook › adds the guidelines and the user's book 
 test: test/app.test.ts › playbook › lints an opening line and a caption
 test: test/app.test.ts › playbook › puts a scorecard on every post
 test: test/app.test.ts › playbook › serves the guidelines and says whether the full book is present
+test: test/app.test.ts › publishing › PUB-03 gives Instagram a one-time public link to the uploaded reel on a live account
 test: test/app.test.ts › publishing › publishes an image now
 test: test/app.test.ts › publishing › rejects a reel file outside the uploads folder, a missing upload, and a malformed request
 test: test/app.test.ts › publishing › schedules a post for later and lets it be cancelled
@@ -391,7 +392,6 @@ test: test/gates-specs.test.ts › parseSpec › reads criteria only from the Cr
 test: test/gates-specs.test.ts › parseSpec › reads retired items with their reasons
 test: test/gates-specs.test.ts › parseSpec › reports criteria, references, contracts and retired lines it cannot read
 test: test/graph.test.ts › GraphSource edges › asks for daily values up to the start of today
-test: test/graph.test.ts › GraphSource edges › builds the upload address itself when Instagram does not return one
 test: test/graph.test.ts › GraphSource edges › fills defaults for a sparse profile and post
 test: test/graph.test.ts › GraphSource edges › gives up after 60 polls of a container that never finishes
 test: test/graph.test.ts › GraphSource edges › keeps a zero total, skips unknown metrics and metrics without a value
@@ -416,6 +416,10 @@ test: test/graph.test.ts › GraphSource reading › reads post insights and ret
 test: test/graph.test.ts › GraphSource reading › reads the profile with a bearer token and maps it to the domain
 test: test/graph.test.ts › GraphSource reading › rejects a response that does not have the expected shape
 test: test/graph.test.ts › GraphSource reading › turns an Instagram error body into an InstagramError with its message
+test: test/graph.test.ts › GraphSource writing › PUB-03 sends a reel as a one-time public link to its file and closes the link once Instagram has processed it
+test: test/graph.test.ts › GraphSource writing › PUB-10 closes the link when Instagram fails to process the reel
+test: test/graph.test.ts › GraphSource writing › PUB-10 opens no link for an image, nor for a reel resumed with a saved container
+test: test/graph.test.ts › GraphSource writing › PUB-11 sends nothing to Instagram when the link cannot be opened
 test: test/graph.test.ts › GraphSource writing › does not publish twice when the container is already published
 test: test/graph.test.ts › GraphSource writing › fails when processing ends in an error
 test: test/graph.test.ts › GraphSource writing › publishes a carousel from child containers
@@ -425,7 +429,6 @@ test: test/graph.test.ts › GraphSource writing › replies to a comment and hi
 test: test/graph.test.ts › GraphSource writing › resumes from an existing container instead of creating a second one
 test: test/graph.test.ts › GraphSource writing › sends the co-authors of a photo and of a carousel, not of its items
 test: test/graph.test.ts › GraphSource writing › sends the cover frame and the co-authors of a reel, and nothing of them when not given
-test: test/graph.test.ts › GraphSource writing › uploads a reel from a local file with the resumable protocol
 test: test/graph.test.ts › messaging › answers a comment privately and learns the person's Direct id
 test: test/graph.test.ts › messaging › asks whether a person follows the account, and says null when Instagram does not tell
 test: test/graph.test.ts › messaging › reads people's messages from a moment on, not its own
@@ -546,6 +549,17 @@ test: test/profile.test.ts › pinnedPicks › picks the posts that beat the nor
 test: test/profile.test.ts › profile versions in the store › keeps a new version only when the name, bio or link changed
 test: test/profile.test.ts › the ledger in the store › keeps entries in date order and removes one
 test: test/profile.test.ts › versionWindows › gives each version of the profile its time, at most the last 30 days of it
+test: test/publiclink.test.ts › openTunnel › PUB-11 does not stop a tunnel that has already stopped on its own
+test: test/publiclink.test.ts › openTunnel › PUB-11 fails when cloudflared stops before the tunnel is connected
+test: test/publiclink.test.ts › openTunnel › PUB-11 gives up and stops cloudflared when the tunnel is not connected in time
+test: test/publiclink.test.ts › openTunnel › PUB-11 names any other start error
+test: test/publiclink.test.ts › openTunnel › PUB-11 opens a Cloudflare tunnel to the relay and gives its address once it is connected
+test: test/publiclink.test.ts › openTunnel › PUB-11 says how to install cloudflared when it is missing
+test: test/publiclink.test.ts › openTunnel › PUB-11 waits for the address even when a connection is registered first
+test: test/publiclink.test.ts › publicLinks › PUB-10 gives a public link to the file and closes the tunnel and the relay when the link is closed
+test: test/publiclink.test.ts › publicLinks › PUB-11 closes everything and fails when the link never answers
+test: test/publiclink.test.ts › publicLinks › PUB-11 forgets the file and stops the relay when the tunnel does not open
+test: test/publiclink.test.ts › publicLinks › PUB-11 waits until the link answers from the internet
 test: test/reelsai.test.ts › frameTimes › adds even a single frame after the opening
 test: test/reelsai.test.ts › frameTimes › adds nothing after the opening when the video ends right after it
 test: test/reelsai.test.ts › frameTimes › looks closely at the first three seconds, then evenly to the end
@@ -560,6 +574,18 @@ test: test/reelsai.test.ts › prompts › asks about one reel with its numbers,
 test: test/reelsai.test.ts › prompts › asks for the strongest three seconds
 test: test/reelsai.test.ts › prompts › asks to compare the groups
 test: test/reelsai.test.ts › prompts › gives Claude the measured shots and speech, when measured
+test: test/relay.test.ts › FileRelay › PUB-08 answers 404 when the shared file has gone from disk or is empty
+test: test/relay.test.ts › FileRelay › PUB-08 drops the connection when the file cannot be read
+test: test/relay.test.ts › FileRelay › PUB-08 ignores a query string after the address
+test: test/relay.test.ts › FileRelay › PUB-08 listens on this Mac only
+test: test/relay.test.ts › FileRelay › PUB-08 serves a shared file at its random address and nothing else
+test: test/relay.test.ts › FileRelay › PUB-08 stops serving a file once its link is removed
+test: test/relay.test.ts › FileRelay › PUB-09 answers HEAD with the size and no body
+test: test/relay.test.ts › FileRelay › PUB-09 serves a byte range with 206 and refuses one past the end with 416
+test: test/relay.test.ts › FileRelay › starts once, and after stopping it no longer listens
+test: test/relay.test.ts › contentType › names the video types Instagram takes, and nothing else
+test: test/relay.test.ts › parseRange › PUB-09 reads one byte range of a file
+test: test/relay.test.ts › parseRange › PUB-09 sends the whole file for a header it does not understand, and nothing past the end
 test: test/rhythm.test.ts › bestStart › only starts where the whole reel fits, and from the start when it never does
 test: test/rhythm.test.ts › bestStart › opens on the drop: where the track turns loud, over a part that was loud all along
 test: test/rhythm.test.ts › bestStart › starts the track where the reel's cuts fall on beats

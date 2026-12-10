@@ -9,12 +9,15 @@ const TICK_MS = 30_000;
 
 const dataDir = process.env.DATA_DIR ?? join(ROOT, "data");
 const localClaude = join(homedir(), ".local/bin/claude");
+// Homebrew's places: the app may be started without the shell's PATH.
+const cloudflared = ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"].find((p) => existsSync(p)) ?? "cloudflared";
 const ctx = createContext({
   dataDir,
   dbPath: join(dataDir, "ig-studio.db"),
   pluginDir: join(ROOT, "vendor/instagram-agent"),
   voicePath: process.env.VOICE_PATH ?? join(homedir(), ".claude/instagram/voice.md"),
   claudeBin: process.env.CLAUDE_BIN ?? (existsSync(localClaude) ? localClaude : "claude"),
+  cloudflaredBin: process.env.CLOUDFLARED_BIN ?? cloudflared,
 });
 
 const logMessage = (label: string) => (e: unknown) => console.error(`${label}:`, e instanceof Error ? e.message : e);

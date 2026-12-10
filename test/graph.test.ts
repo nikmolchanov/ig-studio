@@ -35,7 +35,7 @@ function source(routes: Record<string, Route>, extra: Partial<ConstructorParamet
     token: "TOKEN",
     version: "v23.0",
     fetch: fake.fetch,
-    readFile: async () => new Uint8Array(10),
+    share: async (file: string) => ({ url: `https://pub.test${file}`, close: async () => {} }),
     sleep: async () => {},
     ...extra,
   });
@@ -150,7 +150,7 @@ describe("GraphSource reading", () => {
       if (++n === 2) throw new TypeError("network down");
       return new Response(JSON.stringify({ data: [] }));
     }) as typeof globalThis.fetch;
-    const graph = new GraphSource({ token: "T", version: "v23.0", fetch });
+    const graph = new GraphSource({ token: "T", version: "v23.0", fetch, share: async () => Promise.reject(new Error("no reels here")) });
     await expect(graph.postInsights("r", "REELS")).rejects.toThrow("network down");
   });
 
@@ -337,28 +337,78 @@ describe("GraphSource writing", () => {
     expect(new URLSearchParams(calls.at(-1)!.body!).get("creation_id")).toBe("cont1");
   });
 
-  it("uploads a reel from a local file with the resumable protocol", async () => {
-    const { graph, calls } = source({
-      [`POST ${G}/me/media`]: () => ({ id: "cont2", uri: "https://rupload.facebook.com/ig-api-upload/v23.0/cont2" }),
-      [`POST rupload.facebook.com/ig-api-upload/v23.0/cont2`]: () => ({ success: true }),
-      [`GET ${G}/cont2`]: () => ({ status_code: "FINISHED" }),
-      [`POST ${G}/me/media_publish`]: () => ({ id: "media2" }),
-    });
-    const id = await graph.publish({ kind: "reel", videoFile: "/tmp/v.mp4", caption: "c", shareToFeed: true, trial: null }, null, () => {});
+  it("PUB-03 sends a reel as a one-time public link to its file and closes the link once Instagram has processed it", async () => {
+    const events: string[] = [];
+    const share = async (file: string) => {
+      events.push(`share ${file}`);
+      return { url: "https://pub.test/r.mp4", close: async () => void events.push("close") };
+    };
+    const { graph, calls } = source(
+      {
+        [`POST ${G}/me/media`]: () => (events.push("create"), { id: "cont2" }),
+        [`GET ${G}/cont2`]: () => (events.push("status"), { status_code: "FINISHED" }),
+        [`POST ${G}/me/media_publish`]: () => (events.push("publish"), { id: "media2" }),
+      },
+      { share },
+    );
+    const seen: string[] = [];
+    const id = await graph.publish({ kind: "reel", videoFile: "/tmp/v.mp4", caption: "c", shareToFeed: true, trial: null }, null, (c) => seen.push(c));
     expect(id).toBe("media2");
+    expect(seen).toEqual(["cont2"]);
+    expect(events).toEqual(["share /tmp/v.mp4", "create", "status", "close", "publish"]);
     const create = new URLSearchParams(calls[0]!.body!);
     expect(create.get("media_type")).toBe("REELS");
-    expect(create.get("upload_type")).toBe("resumable");
+    expect(create.get("video_url")).toBe("https://pub.test/r.mp4");
+    expect(create.get("caption")).toBe("c");
+    expect(create.get("upload_type")).toBeNull();
     expect(create.get("share_to_feed")).toBe("true");
-    const upload = calls[1]!;
-    expect(upload.headers).toMatchObject({ Authorization: "OAuth TOKEN", offset: "0", file_size: "10" });
-    expect(upload.body).toBe("<10 bytes>");
+    expect(calls.map((c) => c.url.host)).not.toContain("rupload.facebook.com");
+  });
+
+  it("PUB-10 closes the link when Instagram fails to process the reel", async () => {
+    let closes = 0;
+    const { graph } = source(
+      {
+        [`POST ${G}/me/media`]: () => ({ id: "bad" }),
+        [`GET ${G}/bad`]: () => ({ status_code: "ERROR", status: "Video could not be downloaded" }),
+      },
+      { share: async () => ({ url: "https://pub.test/r.mp4", close: async () => void closes++ }) },
+    );
+    await expect(graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: true, trial: null }, null, () => {})).rejects.toThrow(
+      "Video could not be downloaded",
+    );
+    expect(closes).toBe(1);
+  });
+
+  it("PUB-11 sends nothing to Instagram when the link cannot be opened", async () => {
+    const seen: string[] = [];
+    const { graph, calls } = source({}, { share: async () => Promise.reject(new Error("Не установлен cloudflared")) });
+    await expect(graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: true, trial: null }, null, (c) => seen.push(c))).rejects.toThrow(
+      "Не установлен cloudflared",
+    );
+    expect(calls).toHaveLength(0);
+    expect(seen).toEqual([]);
+  });
+
+  it("PUB-10 opens no link for an image, nor for a reel resumed with a saved container", async () => {
+    const shared: string[] = [];
+    const { graph } = source(
+      {
+        [`POST ${G}/me/media`]: () => ({ id: "img" }),
+        [`GET ${G}/img`]: () => ({ status_code: "FINISHED" }),
+        [`GET ${G}/saved`]: () => ({ status_code: "FINISHED" }),
+        [`POST ${G}/me/media_publish`]: () => ({ id: "m" }),
+      },
+      { share: async (file: string) => (shared.push(file), { url: "https://pub.test/x.mp4", close: async () => {} }) },
+    );
+    await graph.publish({ kind: "image", imageUrl: "https://x/y.jpg", caption: "" }, null, () => {});
+    await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: true, trial: null }, "saved", () => {});
+    expect(shared).toEqual([]);
   });
 
   it("sends the cover frame and the co-authors of a reel, and nothing of them when not given", async () => {
     const routes = {
       [`POST ${G}/me/media`]: () => ({ id: "cont3" }),
-      [`POST rupload.facebook.com/ig-api-upload/v23.0/cont3`]: () => ({ success: true }),
       [`GET ${G}/cont3`]: () => ({ status_code: "FINISHED" }),
       [`POST ${G}/me/media_publish`]: () => ({ id: "media3" }),
     };
@@ -477,17 +527,6 @@ describe("GraphSource edges", () => {
     expect(calls[0]!.headers.Authorization).toBeUndefined();
   });
 
-  it("builds the upload address itself when Instagram does not return one", async () => {
-    const { graph, calls } = source({
-      [`POST ${G}/me/media`]: () => ({ id: "c9" }),
-      [`POST rupload.facebook.com/ig-api-upload/v23.0/c9`]: () => ({ success: true }),
-      [`GET ${G}/c9`]: () => ({ status_code: "FINISHED" }),
-      [`POST ${G}/me/media_publish`]: () => ({ id: "m9" }),
-    });
-    expect(await graph.publish({ kind: "reel", videoFile: "/v.mp4", caption: "", shareToFeed: false, trial: null }, null, () => {})).toBe("m9");
-    expect(calls[1]!.url.href).toBe("https://rupload.facebook.com/ig-api-upload/v23.0/c9");
-  });
-
   it("gives up after 60 polls of a container that never finishes", async () => {
     const { graph, calls } = source({ [`GET ${G}/slow`]: () => ({ status_code: "IN_PROGRESS" }) });
     await expect(graph.publish({ kind: "image", imageUrl: "https://x", caption: "" }, "slow", () => {})).rejects.toThrow(
@@ -559,8 +598,7 @@ describe("parseExtraInsights", () => {
 describe("trial reels", () => {
   it("sends trial_params instead of share_to_feed for a trial reel", async () => {
     const { graph, calls } = source({
-      [`POST ${G}/me/media`]: () => ({ id: "t1", uri: "https://rupload.facebook.com/ig-api-upload/v23.0/t1" }),
-      [`POST rupload.facebook.com/ig-api-upload/v23.0/t1`]: () => ({ success: true }),
+      [`POST ${G}/me/media`]: () => ({ id: "t1" }),
       [`GET ${G}/t1`]: () => ({ status_code: "FINISHED" }),
       [`POST ${G}/me/media_publish`]: () => ({ id: "mt1" }),
     });
@@ -575,7 +613,6 @@ describe("trial reels", () => {
   it("sends no trial_params for an ordinary reel", async () => {
     const { graph, calls } = source({
       [`POST ${G}/me/media`]: () => ({ id: "r1" }),
-      [`POST rupload.facebook.com/ig-api-upload/v23.0/r1`]: () => ({ success: true }),
       [`GET ${G}/r1`]: () => ({ status_code: "FINISHED" }),
       [`POST ${G}/me/media_publish`]: () => ({ id: "mr1" }),
     });

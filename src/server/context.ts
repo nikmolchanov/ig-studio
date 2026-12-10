@@ -12,6 +12,7 @@ import type { InstagramSource } from "../instagram/source.ts";
 import { exec as runTool, type Exec } from "../media/exec.ts";
 import { LosslessCut, LOSSLESSCUT_PORT } from "../media/losslesscut.ts";
 import { Media, type MediaTools } from "../media/media.ts";
+import { cloudflareLinks, type ShareFile } from "../media/publiclink.ts";
 import { mediaTools } from "../media/tools.ts";
 import { Scheduler } from "../store/scheduler.ts";
 import { Store } from "../store/store.ts";
@@ -31,6 +32,10 @@ export interface Config {
   python?: string;
   /** The page's files; default public/ of the app. */
   publicDir?: string;
+  /** Gives Instagram a one-time public link to a reel on disk; default: a Cloudflare quick tunnel run with `cloudflaredBin`. */
+  share?: ShareFile;
+  /** The cloudflared program; default: cloudflared from PATH. */
+  cloudflaredBin?: string;
   /** A pause between polls of another app; tests make it instant. */
   wait?: (ms: number) => Promise<void>;
 }
@@ -82,14 +87,14 @@ function settingReader(store: Store, config: Config): (key: SettingKey) => strin
 }
 
 /** One GraphSource per token and API version, rebuilt when either changes. */
-function graphFactory(store: Store, setting: (key: SettingKey) => string, fetch?: typeof globalThis.fetch): () => GraphSource | null {
+function graphFactory(store: Store, setting: (key: SettingKey) => string, share: ShareFile, fetch?: typeof globalThis.fetch): () => GraphSource | null {
   let cached: { key: string; source: GraphSource } | null = null;
   return () => {
     const token = store.getSetting("token");
     if (!token) return null;
     const version = setting("apiVersion");
     const key = `${token}|${version}`;
-    if (cached?.key !== key) cached = { key, source: new GraphSource({ token, version, fetch }) };
+    if (cached?.key !== key) cached = { key, source: new GraphSource({ token, version, share, fetch }) };
     return cached.source;
   };
 }
@@ -150,6 +155,11 @@ function readPlaybook(dataDir: string): { text: string; hasFullText: boolean } {
   return { text: describePlaybook(full), hasFullText: full !== null };
 }
 
+/** A reel's one-time public link (PUB-03): the given one, else a Cloudflare quick tunnel. */
+function shareFor(config: Config): ShareFile {
+  return config.share ?? cloudflareLinks(config.cloudflaredBin ?? "cloudflared");
+}
+
 function scriptsFor(config: Config): PluginScripts {
   return new PluginScripts({ pluginDir: config.pluginDir, python: config.python ?? "python3", workDir: join(config.dataDir, "work"), exec: config.exec ?? runTool });
 }
@@ -170,7 +180,7 @@ export function createContext(config: Config): Context {
   const now = config.now ?? (() => new Date());
   const demo = new DemoSource(now());
   const setting = settingReader(store, config);
-  const graph = graphFactory(store, setting, config.fetch);
+  const graph = graphFactory(store, setting, shareFor(config), config.fetch);
   const source = () => graph() ?? demo;
   const cache = insightsCache(store, source, now);
   const activeRuns = new Set<string>();

@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import type { Spawn } from "../src/ai/runner.ts";
+import type { ShareFile } from "../src/media/publiclink.ts";
 import { createContext } from "../src/server/context.ts";
 import { createApp } from "../src/server/app.ts";
 import { DemoSource } from "../src/instagram/demo.ts";
@@ -28,10 +29,11 @@ const silentSpawn: Spawn = (_bin, args) => {
 
 const spawnedArgs: string[][] = [];
 
-function setup(fetch?: typeof globalThis.fetch) {
+function setup(fetch?: typeof globalThis.fetch, share?: ShareFile) {
   const dir = mkdtempSync(join(tmpdir(), "ig-studio-"));
   const ctx = createContext({
     ...(fetch ? { fetch } : {}),
+    ...(share ? { share } : {}),
     dataDir: dir,
     dbPath: ":memory:",
     pluginDir: join(import.meta.dirname, "../vendor/instagram-agent"),
@@ -203,6 +205,32 @@ describe("publishing", () => {
       .expect(200);
     expect(res.body.request.videoFile).toContain("uploads");
     expect(res.body.state.status).toBe("published");
+  });
+
+  it("PUB-03 gives Instagram a one-time public link to the uploaded reel on a live account", async () => {
+    const created: URLSearchParams[] = [];
+    const fetch = (async (input: string | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/me/media")) return created.push(new URLSearchParams(String(init?.body))), Response.json({ id: "c1" });
+      if (path.endsWith("/c1")) return Response.json({ status_code: "FINISHED" });
+      if (path.endsWith("/me/media_publish")) return Response.json({ id: "m1" });
+      return Response.json({ error: { message: `unexpected ${path}` } }, { status: 400 });
+    }) as typeof globalThis.fetch;
+    const shared: string[] = [];
+    let closed = 0;
+    const share: ShareFile = async (file) => (shared.push(file), { url: "https://pub.test/one.mp4", close: async () => void closed++ });
+    const { app } = setup(fetch, share);
+    await request(app).put("/api/settings").send({ token: "SECRET" }).expect(200);
+    const up = await request(app).post("/api/uploads").attach("file", Buffer.from("fake"), "clip.mp4").expect(200);
+    const res = await request(app)
+      .post("/api/publish")
+      .send({ request: { kind: "reel", videoFile: up.body.name, caption: "", shareToFeed: true } })
+      .expect(200);
+    expect(res.body.state).toMatchObject({ status: "published", mediaId: "m1" });
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatch(/uploads\/[0-9a-f]{8}-clip\.mp4$/);
+    expect(created[0]!.get("video_url")).toBe("https://pub.test/one.mp4");
+    expect(closed).toBe(1);
   });
 
   it("rejects a reel file outside the uploads folder, a missing upload, and a malformed request", async () => {

@@ -209,7 +209,6 @@ export function parseThreads(raw: unknown, ownId: string): Thread[] {
 }
 
 export const idSchema = z.object({ id: z.union([z.string(), z.number()]).transform(String) });
-export const uploadContainerSchema = idSchema.extend({ uri: z.string().optional() });
 export const containerStatusSchema = z.object({
   status_code: z.enum(["EXPIRED", "ERROR", "FINISHED", "IN_PROGRESS", "PUBLISHED"]),
   status: z.string().optional(),

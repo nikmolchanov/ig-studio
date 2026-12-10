@@ -1,8 +1,8 @@
 // Instagram API with Instagram Login (graph.instagram.com).
-import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ZodError } from "zod";
 import type { Thread } from "../domain/inbox.ts";
+import type { ShareFile } from "../media/publiclink.ts";
 import type { Audience, Breakdown, Comment, DailyValue, DemographicKey, Post, PostInsights, Profile, PublishRequest, Surface, TrialGraduation } from "../domain/types.ts";
 import {
   containerStatusSchema,
@@ -22,7 +22,6 @@ import {
   parseThreads,
   parseTotal,
   refreshSchema,
-  uploadContainerSchema,
 } from "./parse.ts";
 import type { AccountMetric, IncomingMessage, InstagramSource, SumMetric, TotalBreakdown, TotalMetric } from "./source.ts";
 
@@ -75,8 +74,9 @@ export class InstagramError extends Error {
 export interface GraphOptions {
   token: string;
   version: string;
+  /** Gives a reel on disk the public link Instagram downloads it from (PUB-03). */
+  share: ShareFile;
   fetch?: typeof fetch;
-  readFile?: (path: string) => Promise<Uint8Array>;
   sleep?: (ms: number) => Promise<unknown>;
 }
 
@@ -87,7 +87,7 @@ export class GraphSource implements InstagramSource {
   private readonly opts: Required<GraphOptions>;
 
   constructor(opts: GraphOptions) {
-    this.opts = { ...opts, fetch: opts.fetch ?? globalThis.fetch, readFile: opts.readFile ?? readFile, sleep: opts.sleep ?? sleep };
+    this.opts = { ...opts, fetch: opts.fetch ?? globalThis.fetch, sleep: opts.sleep ?? sleep };
   }
 
   async profile(): Promise<Profile> {
@@ -174,12 +174,26 @@ export class GraphSource implements InstagramSource {
 
   async publish(request: PublishRequest, containerId: string | null, onContainer: (id: string) => void): Promise<string> {
     let id = containerId;
-    if (!id) {
-      id = await this.createContainer(request);
-      onContainer(id);
-    }
-    await this.waitUntilFinished(id);
+    if (id) await this.waitUntilFinished(id);
+    else id = await this.newContainer(request, onContainer);
     return this.parse(idSchema.parse, await this.post("me/media_publish", { creation_id: id })).id;
+  }
+
+  /** Creates the post's container and waits until Instagram has processed it. A reel's link is open only for that time (PUB-10). */
+  private async newContainer(request: PublishRequest, onContainer: (id: string) => void): Promise<string> {
+    if (request.kind !== "reel") return this.processed(await this.createContainer(request), onContainer);
+    const link = await this.opts.share(request.videoFile);
+    try {
+      return await this.processed(await this.reelContainer(request, link.url), onContainer);
+    } finally {
+      await link.close();
+    }
+  }
+
+  private async processed(id: string, onContainer: (id: string) => void): Promise<string> {
+    onContainer(id);
+    await this.waitUntilFinished(id);
+    return id;
   }
 
   async sendPrivateReply(commentId: string, text: string): Promise<string> {
@@ -210,41 +224,32 @@ export class GraphSource implements InstagramSource {
     return { token: r.access_token, expiresInSeconds: r.expires_in };
   }
 
-  private async createContainer(request: PublishRequest): Promise<string> {
-    switch (request.kind) {
-      case "image":
-        return this.container({ image_url: request.imageUrl, caption: request.caption, ...coAuthors(request.collaborators) });
-      case "reel":
-        return this.uploadReel(request.videoFile, request.caption, {
-          ...reelAudience(request.shareToFeed, request.trial),
-          ...cover(request.coverMs),
-          ...coAuthors(request.collaborators),
-        });
-      case "carousel": {
-        const children: string[] = [];
-        for (const item of request.items) {
-          const media: Params = item.kind === "image" ? { image_url: item.url } : { media_type: "VIDEO", video_url: item.url };
-          const child = await this.container({ ...media, is_carousel_item: "true" });
-          await this.waitUntilFinished(child);
-          children.push(child);
-        }
-        return this.container({ media_type: "CAROUSEL", children: children.join(","), caption: request.caption, ...coAuthors(request.collaborators) });
-      }
+  private async createContainer(request: Exclude<PublishRequest, { kind: "reel" }>): Promise<string> {
+    if (request.kind === "image") return this.container({ image_url: request.imageUrl, caption: request.caption, ...coAuthors(request.collaborators) });
+    const children: string[] = [];
+    for (const item of request.items) {
+      const media: Params = item.kind === "image" ? { image_url: item.url } : { media_type: "VIDEO", video_url: item.url };
+      const child = await this.container({ ...media, is_carousel_item: "true" });
+      await this.waitUntilFinished(child);
+      children.push(child);
     }
+    return this.container({ media_type: "CAROUSEL", children: children.join(","), caption: request.caption, ...coAuthors(request.collaborators) });
+  }
+
+  /** Instagram with Instagram Login takes a reel only from a public URL; it refuses resumable upload (PUB-C1, retired). */
+  private reelContainer(request: Extract<PublishRequest, { kind: "reel" }>, videoUrl: string): Promise<string> {
+    return this.container({
+      media_type: "REELS",
+      video_url: videoUrl,
+      caption: request.caption,
+      ...reelAudience(request.shareToFeed, request.trial),
+      ...cover(request.coverMs),
+      ...coAuthors(request.collaborators),
+    });
   }
 
   private async container(params: Params): Promise<string> {
     return this.parse(idSchema.parse, await this.post("me/media", params)).id;
-  }
-
-  private async uploadReel(file: string, caption: string, audience: Params): Promise<string> {
-    const params = { media_type: "REELS", upload_type: "resumable", caption, ...audience };
-    const created = this.parse(uploadContainerSchema.parse, await this.post("me/media", params));
-    const bytes = new Uint8Array(await this.opts.readFile(file));
-    const uri = created.uri ?? `https://rupload.facebook.com/ig-api-upload/${this.opts.version}/${created.id}`;
-    const headers = { Authorization: `OAuth ${this.opts.token}`, offset: "0", file_size: String(bytes.length) };
-    await this.request(uri, { method: "POST", headers, body: bytes }, false);
-    return created.id;
   }
 
   private async waitUntilFinished(containerId: string): Promise<void> {
