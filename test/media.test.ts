@@ -28,6 +28,8 @@ function tools(dir: string, over: Partial<MediaTools> = {}): MediaTools {
     transcribeScript: "scripts/transcribe.py",
     rhythmPython: "/librosa/python",
     rhythmScript: "scripts/rhythm.py",
+    shotsPython: "/opencv/python",
+    shotsScript: "scripts/shots.py",
     losslessCut: null,
     ...over,
   };
@@ -80,7 +82,7 @@ describe("Media", () => {
 
   it("measures a track's rhythm with librosa through a WAV, and reports no librosa as null", async () => {
     const answer = { duration: 20, tempo: 117.5, beats: [1.02, 1.53], energy: [0.5, 1], step: 0.1 };
-    const { exec, calls } = fakeExec({ "/librosa/python": `UserWarning: PySoundFile failed\n${JSON.stringify(answer)}\n` });
+    const { exec, calls } = fakeExec({ "/librosa/python": `UserWarning: PySoundFile failed\nTrying audioread\n${JSON.stringify(answer)}\n` });
     const media = new Media(tools(dir), exec, fetch);
     expect(media.canMeasureRhythm).toBe(true);
     expect(await media.rhythm("track.mp3", dir)).toEqual(answer);

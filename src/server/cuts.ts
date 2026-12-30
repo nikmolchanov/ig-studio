@@ -25,7 +25,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const expandHome = (p: string) => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p);
 const safeStem = (file: string) => basename(file, extname(file)).replace(/[^\w.-]/g, "_");
 
-function footageFolders(ctx: Context): string[] {
+export function footageFolders(ctx: Context): string[] {
   return z.array(z.string()).catch([]).parse(JSON.parse(ctx.store.getSetting("footageFolders") ?? "[]"));
 }
 
@@ -37,7 +37,7 @@ function roots(ctx: Context): { path: string; label: string }[] {
 }
 
 /** The real path of a video inside those folders; anything else is refused. */
-function clipPath(ctx: Context, path: unknown): string {
+export function clipPath(ctx: Context, path: unknown): string {
   const real = typeof path === "string" && existsSync(path) ? realpathSync(path) : "";
   const inside = roots(ctx).some((r) => real.startsWith(r.path + sep));
   if (!inside || !VIDEO.test(real) || !statSync(real).isFile()) throw new BadRequest("Этого видео нет в загрузках и папках с исходниками");

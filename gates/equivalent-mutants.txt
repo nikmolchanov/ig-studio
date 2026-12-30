@@ -1,3 +1,17 @@
 # Survivors accepted as equivalent: the mutant behaves exactly like the original, so no test can tell them apart.
 # One per line: `file function original -> mutant # why`. Only files a change touches are checked against this list.
 src/ai/vision.ts defn/answerOf ?? -> || # result is a string or missing: "" ?? "" and "" || "" both give ""; the survivor predates the gates
+src/domain/montage.ts defn/steadyStretches ?? -> || # the time of a later measurement is never 0, so both give the next time, or half a second after the last one
+src/media/media.ts defn/onItsSide 0 -> 1 # a clip with no rotation: 0° and 1° are both not 90° or 270°
+src/media/media.ts defn/shots ?? -> || # the last line is a string: "" ?? "" and "" || "" both give ""
+src/media/media.ts defn/rhythm ?? -> || # the last line is a string: "" ?? "" and "" || "" both give ""
+src/media/media.ts defn/transcribe ?? -> || # the last line is a string: "" ?? "" and "" || "" both give ""
+src/server/montage.ts defn/POST /api/montage/:name/render ?? -> || # the JSON parser gives an object, an array or undefined, never another falsy value
+src/server/app.ts defn/commentsContext ?? -> || # a caption is a string or missing, and the fallback is ""
+src/server/app.ts defn/createApp ?? -> || # publicDir is a folder or missing, never ""
+src/server/app.ts defn/GET /api/posts ?? -> || # a hook score is an object or missing
+src/server/app.ts defn/POST /api/auth/exchange ?? -> || # the secret is a string or null, and the fallback is ""
+src/server/cuts.ts defn/footageFolders ?? -> || # the setting is JSON text or null, never ""
+src/server/cuts.ts defn/cutClip + -> - # names of temporary parts: still one name per part
+src/server/cuts.ts defn/cutClip 1 -> 0 # names of temporary parts: still one name per part
+src/server/cuts.ts defn/cutClip true -> false # rmSync's force: the folder was just made, so it exists

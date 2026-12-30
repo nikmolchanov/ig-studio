@@ -37,12 +37,15 @@ These runs write drafts only; they never publish or send.
 
 | ID | Call | Assumption | Status |
 | --- | --- | --- | --- |
-| AI-C1 | `claude -p … --setting-sources user`, run from a folder inside the repository | The CLI loads the user's settings only and skips the project's CLAUDE.md, AGENTS.md and `.claude/settings.json` (the ELI5 output style) | docs-only |
+| AI-C1 | `claude -p … --setting-sources user`, run from a folder inside the repository | The CLI loads the user's settings only and skips the project's CLAUDE.md, AGENTS.md and `.claude/settings.json` (the ELI5 output style) | verified 2026-12-30 |
 | AI-C2 | `claude -p --output-format stream-json --verbose --include-partial-messages` | Events: system/init with the session id, text deltas, tool use, then one result | verified 2026-10-31 |
 
 AI-C2: the AI studio's runs of 2026-10-31 (ig-story, ig-carousel) streamed and were stored.
-AI-C1 cannot be checked yet: on 2026-12-09 the CLI answered "OAuth session expired and could not be refreshed", so every run fails until the user logs in again (`claude`, then `/login`).
-To verify it: put a codeword instruction in a CLAUDE.md of a scratch repository, run the app's arguments from a subfolder, and see that the answer does not know the codeword.
+AI-C1 was seen on claude 2.1.316 with a scratch repository, each probe next to a control run without `--setting-sources user`:
+- a codeword in its CLAUDE.md and AGENTS.md, asked from a subfolder: the app's arguments answered NONE, the control knew the codeword;
+- an output style and a SessionStart hook in its `.claude/settings.json`, run from its root: the app's arguments used neither, the control used both. (From a subfolder the CLI does not read the root's settings even without the flag, so that place proves nothing.)
+
+Repeat it after a major update of the CLI. It needs a signed-in CLI (`claude auth login`).
 
 ## Design
 

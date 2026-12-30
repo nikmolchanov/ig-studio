@@ -39,6 +39,8 @@ route: GET /api/funnels
 route: GET /api/funnels/:id/contacts
 route: GET /api/funnels/:id/contacts.csv
 route: GET /api/inbox
+route: GET /api/montage
+route: GET /api/montage/:name/render
 route: GET /api/overview
 route: GET /api/playbook
 route: GET /api/posts
@@ -71,6 +73,8 @@ route: POST /api/funnels/:id/contacts/:cid/simulate
 route: POST /api/funnels/check
 route: POST /api/inbox/dm/:userId
 route: POST /api/ledger
+route: POST /api/montage/:name/render
+route: POST /api/montage/shots
 route: POST /api/playbook/lint
 route: POST /api/publish
 route: POST /api/schedule/:id/retry
@@ -470,6 +474,11 @@ test: test/losslesscut.test.ts › LosslessCut › is there only when the app is
 test: test/losslesscut.test.ts › LosslessCut › opens a file in an app already listening, over its API
 test: test/losslesscut.test.ts › LosslessCut › starts the app with its API on, the file open, and waits until it answers
 test: test/losslesscut.test.ts › LosslessCut › waits for the next export and reads the files it wrote, none when it failed
+test: test/media-montage.test.ts › Media for montage › MON-05 asks ffmpeg for its encoders once
+test: test/media-montage.test.ts › Media for montage › MON-06 measures nothing when OpenCV is not installed
+test: test/media-montage.test.ts › Media for montage › MON-06 measures steadiness on a small copy made on the graphics chip, and reads the script's last line
+test: test/media-montage.test.ts › Media for montage › reads the display size and counts frames without decoding
+test: test/media-montage.test.ts › parseDisplaySize › MON-04 turns a clip stored on its side, by its rotation side data or its rotate tag
 test: test/media.test.ts › Media › compiles the text tool once, then renders text images with it
 test: test/media.test.ts › Media › downloads a file, and says so when the server refuses
 test: test/media.test.ts › Media › lists the keyframes from the packets, without decoding
@@ -492,6 +501,34 @@ test: test/metrics.test.ts › median › is null for an empty list
 test: test/metrics.test.ts › median › is the middle value of an odd list and the mean of the middle pair of an even one
 test: test/metrics.test.ts › rankPosts › falls back to reach, then likes, when views are missing
 test: test/metrics.test.ts › rankPosts › ranks by outlier multiple of views over the account median, best first
+test: test/montage-routes.test.ts › montage routes › MON-02 reuses every piece on the next render and after a row moves along the grid
+test: test/montage-routes.test.ts › montage routes › MON-03 MON-04 cuts lossless ProRes, a landscape clip cropped around its centre
+test: test/montage-routes.test.ts › montage routes › MON-05 encodes HEVC when asked, and refuses another codec
+test: test/montage-routes.test.ts › montage routes › MON-06 reports how steady a footage clip is, and says when OpenCV is missing
+test: test/montage-routes.test.ts › montage routes › MON-07 fails a reel whose frames do not add up, and says so
+test: test/montage-routes.test.ts › montage routes › MON-07 renders in the background: cuts each piece, encodes the reel once and checks its frames
+test: test/montage-routes.test.ts › montage routes › MON-07 runs one montage at a time
+test: test/montage-routes.test.ts › montage routes › lists nothing before the first montage
+test: test/montage-routes.test.ts › montage routes › lists the montages and their masters
+test: test/montage-routes.test.ts › montage routes › refuses clips outside the project, the uploads and the footage folders, and files outside the project
+test: test/montage.test.ts › encoders › MON-05 the 4K master is H.264 at 100 Mb/s or HEVC at 80 Mb/s on the graphics chip, software when the chip has no encoder
+test: test/montage.test.ts › encoders › reads ffmpeg's encoder list
+test: test/montage.test.ts › intermediates › MON-02 covers 28 and 29 frames alike, so a row moved on the grid keeps its intermediate
+test: test/montage.test.ts › intermediates › MON-02 keys an intermediate by source, size, start, crop and length
+test: test/montage.test.ts › intermediates › MON-03 cuts lossless: ProRes on the graphics chip, else all-intra lossless H.264
+test: test/montage.test.ts › intermediates › MON-04 crops a landscape frame to 9:16 around the centre asked, inside the frame; a portrait one is not cropped
+test: test/montage.test.ts › layout › MON-01 keeps the first row on the grid too when there is no hook
+test: test/montage.test.ts › layout › MON-01 puts every row on the beat grid, rounding each boundary, so the rows add up to the reel
+test: test/montage.test.ts › parseEdl › defaults fps, the hook and the track, and refuses a list without the grid or without rows
+test: test/montage.test.ts › parseEdl › names a malformed row and caps the list
+test: test/montage.test.ts › parseEdl › reads the header, values with spaces included, and the rows
+test: test/montage.test.ts › shot stats › MON-06 finds stretches without cuts or turning, longest first
+test: test/montage.test.ts › shot stats › reads the script's answer
+test: test/montage.test.ts › the master › MON-04 encodes once: the joined pieces, the text with its fades, the track from its start, exactly the reel's frames
+test: test/montage.test.ts › the master › MON-05 a reel without text or track maps the joined pieces only, as 2160x3840 bt709
+test: test/montage.test.ts › the master › joins each intermediate up to its last frame
+test: test/montage.test.ts › the master › never overwrites an earlier master
+test: test/montage.test.ts › the master › places text by frame or by the start and end of a row
 test: test/oauth.test.ts › authorizeUrl › asks Instagram for a code with every scope the app uses
 test: test/oauth.test.ts › codeFromRedirect › accepts the bare code too
 test: test/oauth.test.ts › codeFromRedirect › explains a refusal and an address without a code

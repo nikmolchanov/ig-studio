@@ -105,6 +105,7 @@ describe("footage to cut", () => {
     const { app } = setup();
     expect((await request(app).put("/api/cuts/folders").send({ folders: ["~/no-such-footage-folder"] }).expect(400)).body.error).toContain(join(homedir(), "no-such-footage-folder"));
     await request(app).put("/api/cuts/folders").send({ folders: ["relative/path"] }).expect(400);
+    expect((await request(app).put("/api/cuts/folders").send({ folders: [" "] }).expect(400)).body.error).not.toContain("Нет такой папки");
     await request(app).put("/api/cuts/folders").send({ folders: Array.from({ length: 11 }, () => tmpdir()) }).expect(400);
     const { app: other, clip } = setup();
     await request(other).put("/api/cuts/folders").send({ folders: [clip] }).expect(400);

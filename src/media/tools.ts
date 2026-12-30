@@ -1,4 +1,4 @@
-// Where the media tools are: ffmpeg from PATH, Apple's swiftc, and whisper and librosa from ~/.local/share/ig-tools when installed.
+// Where the media tools are: ffmpeg from PATH, Apple's swiftc, and whisper, librosa and OpenCV from ~/.local/share/ig-tools when installed.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,8 @@ export function mediaTools(dataDir: string, over: Partial<MediaTools> = {}): Med
     transcribeScript: join(ROOT, "scripts/transcribe.py"),
     rhythmPython: ifExists(join(IG_TOOLS, "librosa-venv/bin/python")),
     rhythmScript: join(ROOT, "scripts/rhythm.py"),
+    shotsPython: ifExists(join(IG_TOOLS, "opencv-venv/bin/python")),
+    shotsScript: join(ROOT, "scripts/shots.py"),
     losslessCut: ifExists(LOSSLESSCUT_APP),
     ...over,
   };

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { parseKeyframes } from "../domain/cuts.ts";
+import { parseEncoders, parseShotStats, type ShotStats } from "../domain/montage.ts";
 import type { Frame } from "../domain/reelsai.ts";
 import type { Rhythm } from "../domain/rhythm.ts";
 import { parseSignals, type FrameSignal } from "../domain/signals.ts";
@@ -23,6 +24,9 @@ export interface MediaTools {
   /** Python of the venv with librosa, or null when rhythm measuring is not installed. */
   rhythmPython: string | null;
   rhythmScript: string;
+  /** Python of the venv with OpenCV, or null when measuring how steady a clip is is not installed. */
+  shotsPython: string | null;
+  shotsScript: string;
   /** LosslessCut.app, or null when it is not installed. */
   losslessCut: string | null;
 }
@@ -44,6 +48,30 @@ const probeSchema = z.object({
 const segmentsSchema = z.array(z.object({ start: z.number(), end: z.number(), text: z.string() }));
 export type Segment = z.infer<typeof segmentsSchema>[number];
 const rhythmSchema = z.object({ duration: z.number(), tempo: z.number(), beats: z.array(z.number()), energy: z.array(z.number()), step: z.number().positive() });
+
+const displaySchema = z.object({
+  streams: z.array(
+    z.object({
+      codec_type: z.string(),
+      width: z.number().optional(),
+      height: z.number().optional(),
+      side_data_list: z.array(z.object({ rotation: z.coerce.number().optional() })).optional(),
+      tags: z.object({ rotate: z.coerce.number().optional() }).optional(),
+    }),
+  ),
+});
+
+function onItsSide(video: z.infer<typeof displaySchema>["streams"][number]): boolean {
+  const rotation = video.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? video.tags?.rotate ?? 0;
+  return Math.abs(rotation) % 180 === 90;
+}
+
+/** The picture's size as players show it: a phone or drone clip stored on its side carries a 90° rotation. */
+export function parseDisplaySize(json: string): { width: number; height: number } {
+  const video = displaySchema.parse(JSON.parse(json)).streams.find((s) => s.codec_type === "video");
+  if (!video?.width || !video.height) throw new Error("В файле нет видео");
+  return onItsSide(video) ? { width: video.height, height: video.width } : { width: video.width, height: video.height };
+}
 
 export function parseProbe(json: string): MediaInfo {
   const p = probeSchema.parse(JSON.parse(json));
@@ -69,6 +97,41 @@ export class Media {
 
   get canMeasureRhythm(): boolean {
     return this.tools.rhythmPython !== null;
+  }
+
+  get canMeasureShots(): boolean {
+    return this.tools.shotsPython !== null;
+  }
+
+  private encoderList: Promise<Set<string>> | null = null;
+
+  /** The encoders this ffmpeg has (VideoToolbox, ProRes…), asked once. */
+  encoders(): Promise<Set<string>> {
+    this.encoderList ??= this.exec(this.tools.ffmpeg, ["-hide_banner", "-encoders"]).then(({ stdout }) => parseEncoders(stdout));
+    return this.encoderList;
+  }
+
+  async displaySize(file: string): Promise<{ width: number; height: number }> {
+    const { stdout } = await this.exec(this.tools.ffprobe, ["-v", "error", "-select_streams", "v:0", "-print_format", "json", "-show_streams", file]);
+    return parseDisplaySize(stdout);
+  }
+
+  /** How many video frames a file has, counted from its packets without decoding. */
+  async frameCount(file: string): Promise<number> {
+    const { stdout } = await this.exec(this.tools.ffprobe, ["-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
+    return Number(stdout.trim());
+  }
+
+  /**
+   * How steady a clip is every half second (rotation, movement, cuts), or null when OpenCV is not installed.
+   * OpenCV reads a small copy that ffmpeg makes on the graphics chip, so a 4K clip is not decoded twice.
+   */
+  async shots(file: string, dir: string): Promise<ShotStats[] | null> {
+    if (!this.canMeasureShots) return null;
+    const small = join(dir, "shots.mp4");
+    await this.exec(this.tools.ffmpeg, ["-y", "-hwaccel", "videotoolbox", "-i", file, "-vf", "scale=320:-2,fps=25", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", small]);
+    const { stdout } = await this.exec(this.tools.shotsPython!, ["-I", this.tools.shotsScript, small]);
+    return parseShotStats(stdout.trim().split("\n").at(-1) ?? "");
   }
 
   async probe(file: string): Promise<MediaInfo> {
