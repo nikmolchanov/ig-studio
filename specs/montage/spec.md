@@ -55,6 +55,11 @@ Clips are taken only from the project folder, the uploads and the footage folder
   - route: GET /api/montage
   - route: POST /api/montage/:name/render
   - route: GET /api/montage/:name/render
+- **MON-08** All of the app's video work runs on the ffmpeg and ffprobe inside LosslessCut when it is installed, so HEVC gets the graphics chip even where the ffmpeg from PATH is an Intel build; without LosslessCut, or when either of the two is missing in it, both come from PATH. [verify: test]
+  - contract: MON-C5
+  - test: tools.test.ts › mediaTools › MON-08 takes ffmpeg and ffprobe from LosslessCut when both are inside it
+  - test: tools.test.ts › mediaTools › MON-08 takes both from PATH without LosslessCut, or when it lacks one of them
+  - test: tools.test.ts › mediaTools › MON-08 looks for LosslessCut in /Applications by itself
 
 ## External contracts
 
@@ -64,12 +69,14 @@ Clips are taken only from the project folder, the uploads and the footage folder
 | MON-C2 | concat demuxer with `outpoint` over all-intra intermediates | Each piece ends at the asked frame, since no frame of an all-intra file depends on another | verified 2026-12-30 |
 | MON-C3 | `ffmpeg -c:v hevc_videotoolbox -allow_sw 1 -b:v 80M` at 2160×3840 | It opens and holds the asked bitrate; a native ffmpeg gets the graphics chip, an Intel one under Rosetta gets Apple's software encoder | verified 2026-12-30 |
 | MON-C4 | `scripts/shots.py` with OpenCV 5.1, started by the app | It loads under the app's node, and its rotation is the camera's | verified 2026-12-30 |
+| MON-C5 | `LosslessCut.app/Contents/Resources/ffmpeg` and `ffprobe` (LosslessCut 3.70.2, ffmpeg 8.1.3) | They run outside LosslessCut and have every encoder and filter the app uses | verified 2026-12-30 |
 
 MON-C4 was seen on a still picture turned at 0, 1 and 3 °/s: measured 0, 1.1–1.2 and 3.0–3.4 °/s; drone clips gave 0–5 °/s, and hard cuts were found where the picture changes.
 MON-C1 and MON-C3 were seen on this Mac (M4, macOS 15.6, Homebrew's Intel ffmpeg 9.1) with a noisy 4K test picture: H.264 106 Mb/s, HEVC 81 Mb/s.
 Without `-allow_sw 1` HEVC failed there with -12908 ("Cannot create compression session"): a hardware HEVC session opens for an arm64 program and is refused to an Intel one.
 Apple's software HEVC is slow at 4K (under one frame a second), so with an Intel ffmpeg H.264 is the practical choice.
-A native ffmpeg (8.1.3, the one inside LosslessCut) made a 146-frame HEVC master from ready intermediates in 4 s at 83 Mb/s.
+MON-C5 was seen by running all of the app's video work on real clips with nothing but LosslessCut's programs: covers, pieces cut and joined, frame signals, steadiness, rhythm, speech, the five variants, and a 203-frame 4K montage, in H.264 (102 Mb/s) and in HEVC (82 Mb/s, 4 s from ready intermediates).
+They have no `libx265`, which the app needs only where `hevc_videotoolbox` is missing.
 MON-C2 was seen on ffmpeg 4.4 (Linux): six pieces of 132, 29, 28, 29, 57 and 28 frames joined into 303.
 
 ## Design
@@ -77,6 +84,7 @@ MON-C2 was seen on ffmpeg 4.4 (Linux): six pieces of 132, 29, 28, 29, 57 and 28 
 Pure parts in `src/domain/montage.ts`: parsing the edit list and the overlays, the grid, the intermediate key and covered length,
 the crop, and the ffmpeg arguments of an intermediate, the concat list and the master. `Media` (`src/media/media.ts`) asks ffmpeg for its encoders
 once, reads a clip's display size and a file's frame count from ffprobe, and runs `scripts/shots.py` (OpenCV, in `~/.local/share/ig-tools/opencv-venv`, run with `python -I`).
+`mediaTools` (`src/media/tools.ts`) picks ffmpeg and ffprobe once, when the app starts, and always both from one place.
 `src/server/montage.ts` checks every path before a job starts, then cuts the missing intermediates (to a `.part.mov` first, renamed when done) and encodes the master.
 The beat grid's `unit_frames` comes from the track's tempo, measured by the existing rhythm step (`src/domain/rhythm.ts`).
 

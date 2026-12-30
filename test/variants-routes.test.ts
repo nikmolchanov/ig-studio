@@ -73,7 +73,7 @@ function setup(tools: Partial<MediaTools> = { whisperPython: null, whisperModel:
     now: () => clock,
     spawn,
     exec,
-    tools,
+    tools: { losslessCut: null, ...tools },
   });
   const app = createApp(ctx);
   const idle = () => (app.locals.variants as { idle(): Promise<void> }).idle();

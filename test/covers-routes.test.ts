@@ -20,7 +20,7 @@ function setup() {
     writeFileSync(args.at(-1)!, "jpg");
     return { stdout: "", stderr: "" };
   };
-  const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: join(import.meta.dirname, "../vendor/instagram-agent"), voicePath: join(dir, "voice.md"), claudeBin: "claude", now: () => now, exec });
+  const ctx = createContext({ dataDir: dir, dbPath: ":memory:", pluginDir: join(import.meta.dirname, "../vendor/instagram-agent"), voicePath: join(dir, "voice.md"), claudeBin: "claude", now: () => now, exec, tools: { losslessCut: null } });
   writeFileSync(join(ctx.uploadsDir, "ab12cd34-salina.mp4"), "video");
   return { app: createApp(ctx), ctx, runs };
 }

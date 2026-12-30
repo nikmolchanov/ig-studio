@@ -1,4 +1,4 @@
-// Where the media tools are: ffmpeg from PATH, Apple's swiftc, and whisper, librosa and OpenCV from ~/.local/share/ig-tools when installed.
+// Where the media tools are: ffmpeg from LosslessCut or PATH, Apple's swiftc, and whisper, librosa and OpenCV from ~/.local/share/ig-tools when installed.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -10,10 +10,21 @@ const IG_TOOLS = join(homedir(), ".local/share/ig-tools");
 
 const ifExists = (path: string): string | null => (existsSync(path) ? path : null);
 
-export function mediaTools(dataDir: string, over: Partial<MediaTools> = {}): MediaTools {
+/**
+ * LosslessCut carries an ffmpeg built for this Mac's processor. The one from PATH may be an Intel build
+ * (Homebrew in /usr/local), which gets no HEVC from the graphics chip. Both programs come from one place.
+ */
+function ffmpegTools(losslessCut: string | null): Pick<MediaTools, "ffmpeg" | "ffprobe"> {
+  if (losslessCut) {
+    const [ffmpeg, ffprobe] = [join(losslessCut, "Contents/Resources/ffmpeg"), join(losslessCut, "Contents/Resources/ffprobe")];
+    if (existsSync(ffmpeg) && existsSync(ffprobe)) return { ffmpeg, ffprobe };
+  }
+  return { ffmpeg: "ffmpeg", ffprobe: "ffprobe" };
+}
+
+export function mediaTools(dataDir: string, { losslessCut = ifExists(LOSSLESSCUT_APP), ...over }: Partial<MediaTools> = {}): MediaTools {
   return {
-    ffmpeg: "ffmpeg",
-    ffprobe: "ffprobe",
+    ...ffmpegTools(losslessCut),
     swiftc: "/usr/bin/swiftc",
     textSource: join(ROOT, "tools/render-text.swift"),
     textBinary: join(dataDir, "tools", "render-text"),
@@ -24,7 +35,7 @@ export function mediaTools(dataDir: string, over: Partial<MediaTools> = {}): Med
     rhythmScript: join(ROOT, "scripts/rhythm.py"),
     shotsPython: ifExists(join(IG_TOOLS, "opencv-venv/bin/python")),
     shotsScript: join(ROOT, "scripts/shots.py"),
-    losslessCut: ifExists(LOSSLESSCUT_APP),
+    losslessCut,
     ...over,
   };
 }

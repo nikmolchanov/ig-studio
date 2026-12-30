@@ -685,6 +685,10 @@ test: test/text-routes.test.ts › text tools without Claude › scores hook lin
 test: test/text-routes.test.ts › text tools without Claude › scores how machine-written a text looks
 test: test/text-routes.test.ts › text tools without Claude › scores the first line of each post in the posts list
 test: test/text-routes.test.ts › text tools without Claude › times a script against a target length
+test: test/tools.test.ts › mediaTools › MON-08 looks for LosslessCut in /Applications by itself
+test: test/tools.test.ts › mediaTools › MON-08 takes both from PATH without LosslessCut, or when it lacks one of them
+test: test/tools.test.ts › mediaTools › MON-08 takes ffmpeg and ffprobe from LosslessCut when both are inside it
+test: test/tools.test.ts › mediaTools › keeps the tools it is given
 test: test/topics.test.ts › extractTerms › lists each term once, a hashtag and its plain word together
 test: test/topics.test.ts › extractTerms › reads hashtags and content words, skips stopwords, mentions and links
 test: test/topics.test.ts › indexTopics › keeps topics found in at least two posts and in no more than 60% of them

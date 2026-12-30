@@ -146,7 +146,7 @@ The app downloads a reel's video from the link in the Instagram API. For reels w
 
 Tools:
 
-- **ffmpeg**: the system one.
+- **ffmpeg**: the one inside LosslessCut when it is installed in `/Applications` (the DMG from GitHub), otherwise the one from PATH. LosslessCut's is built for the Mac's own processor, so HEVC gets the graphics chip even where Homebrew's ffmpeg is an Intel build. The app looks for it at start: after installing or removing LosslessCut, restart the app.
 - **Text** is drawn by a small Swift program, `tools/render-text.swift`: it is compiled on first use, font SF Pro. ffmpeg overlays the finished images; the drawtext/libass filters are not needed.
 - **Speech** is recognised by whisper.cpp: `pywhispercpp` and the `ggml-base` model in `~/.local/share/ig-tools`. Without it, subtitles use the caption.
 - **Rhythm** is measured by librosa 1.0 in `~/.local/share/ig-tools/librosa-venv`. The Python 3.12 here is x86_64 (Rosetta), so numba is installed from wheels only: `pip install --only-binary=:all: "librosa==1.0.0" "numba<0.63"`. The very first run compiles numba for about 40 s; after that a track is measured in 2–4 s.
@@ -176,7 +176,7 @@ If LosslessCut was already open without the API, the video still opens in it, bu
 A reel of many shots cut to a track (a year in review, a trip): a hook, then the shots in order, each on the beat. The app builds it fast and without loss of quality:
 
 - Every piece is cut **once** into a lossless **intermediate** (ProRes on the graphics chip, otherwise all-intra lossless H.264), kept in `cache/clips/`. A render of an unchanged list, or a piece that only moved along the beat grid, reuses it; a change to one shot costs that shot, not the whole reel.
-- The reel is encoded **once**: the intermediates joined to the exact frame, text images with fades, the track from its start. The **master** is 2160×3840, 30 fps, bt709, H.264 at 100 Mb/s (`h264_videotoolbox`) or HEVC at 80 Mb/s (`hevc_videotoolbox`); software encoders at the same bitrates where the chip has none. With an Intel ffmpeg on Apple silicon (Homebrew in `/usr/local`) the chip gives no HEVC, so HEVC is encoded in software at under one frame a second: use H.264 there. The bitrate is not cut down as for 1080p, so the same file suits Instagram and YouTube.
+- The reel is encoded **once**: the intermediates joined to the exact frame, text images with fades, the track from its start. The **master** is 2160×3840, 30 fps, bt709, H.264 at 100 Mb/s (`h264_videotoolbox`) or HEVC at 80 Mb/s (`hevc_videotoolbox`); software encoders at the same bitrates where the chip has none. Without LosslessCut, an Intel ffmpeg on Apple silicon (Homebrew in `/usr/local`) gets no HEVC from the chip, so HEVC is encoded in software at under one frame a second: use H.264 there. The bitrate is not cut down as for 1080p, so the same file suits Instagram and YouTube.
 - After the encode the master's frames are counted (`-count_packets`) and must equal the reel's.
 
 A project is a folder `data/montage/<name>/` with:
@@ -196,7 +196,7 @@ arch -$ARCH ~/.local/share/ig-tools/opencv-venv/bin/python -m pip install --only
 
 `arch` matters on Apple silicon with an Intel node (Homebrew in `/usr/local`): such a node starts a universal Python in Intel mode, and there the arm64 libraries that a plain `pip install` picks do not load ("Error importing numpy").
 
-Without it the route says OpenCV is missing, and everything else works. Details: MON-01…07 in [specs/montage/spec.md](specs/montage/spec.md).
+Without it the route says OpenCV is missing, and everything else works. Details: MON-01…08 in [specs/montage/spec.md](specs/montage/spec.md).
 
 ## Funnels
 
