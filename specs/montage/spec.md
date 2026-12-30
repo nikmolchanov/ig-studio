@@ -45,6 +45,8 @@ Clips are taken only from the project folder, the uploads and the footage folder
   - test: media-montage.test.ts › Media for montage › MON-06 measures steadiness on a small copy made on the graphics chip, and reads the script's last line
   - test: media-montage.test.ts › Media for montage › MON-06 measures nothing when OpenCV is not installed
   - test: montage-routes.test.ts › montage routes › MON-06 reports how steady a footage clip is, and says when OpenCV is missing
+  - test: montage-routes.test.ts › montage routes › MON-06 measures two clips at once without mixing them up, and leaves no copies behind
+  - contract: MON-C4
   - route: POST /api/montage/shots
 - **MON-07** A render runs as a background job, one at a time, with its progress (pieces cut and reused); after it the master's frame count is checked against the reel, and a mismatch fails the job with both numbers. [verify: test]
   - test: montage-routes.test.ts › montage routes › MON-07 renders in the background: cuts each piece, encodes the reel once and checks its frames
@@ -61,10 +63,13 @@ Clips are taken only from the project folder, the uploads and the footage folder
 | MON-C1 | `ffmpeg -c:v h264_videotoolbox -b:v 100M` and `prores_videotoolbox` at 2160×3840 | The Mac's ffmpeg has these encoders on the graphics chip, and H.264 holds the asked bitrate | verified 2026-12-30 |
 | MON-C2 | concat demuxer with `outpoint` over all-intra intermediates | Each piece ends at the asked frame, since no frame of an all-intra file depends on another | verified 2026-12-30 |
 | MON-C3 | `ffmpeg -c:v hevc_videotoolbox -allow_sw 1 -b:v 80M` at 2160×3840 | It opens and holds the asked bitrate; a native ffmpeg gets the graphics chip, an Intel one under Rosetta gets Apple's software encoder | verified 2026-12-30 |
+| MON-C4 | `scripts/shots.py` with OpenCV 5.1, started by the app | It loads under the app's node, and its rotation is the camera's | verified 2026-12-30 |
 
+MON-C4 was seen on a still picture turned at 0, 1 and 3 °/s: measured 0, 1.1–1.2 and 3.0–3.4 °/s; drone clips gave 0–5 °/s, and hard cuts were found where the picture changes.
 MON-C1 and MON-C3 were seen on this Mac (M4, macOS 15.6, Homebrew's Intel ffmpeg 9.1) with a noisy 4K test picture: H.264 106 Mb/s, HEVC 81 Mb/s.
 Without `-allow_sw 1` HEVC failed there with -12908 ("Cannot create compression session"): a hardware HEVC session opens for an arm64 program and is refused to an Intel one.
 Apple's software HEVC is slow at 4K (under one frame a second), so with an Intel ffmpeg H.264 is the practical choice.
+A native ffmpeg (8.1.3, the one inside LosslessCut) made a 146-frame HEVC master from ready intermediates in 4 s at 83 Mb/s.
 MON-C2 was seen on ffmpeg 4.4 (Linux): six pieces of 132, 29, 28, 29, 57 and 28 frames joined into 303.
 
 ## Design

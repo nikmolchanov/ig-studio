@@ -1,6 +1,6 @@
 // Montage: a reel built from an edit list (data/montage/<name>/edl.tsv) as a background job. Each piece is cut
 // once into a lossless intermediate kept in the project's cache; the reel is encoded once into out/.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type express from "express";
 import { z } from "zod";
@@ -168,9 +168,16 @@ export function registerMontageRoutes(app: express.Express, ctx: Context): void 
   app.post("/api/montage/shots", async (req, res) => {
     const body = asBadRequest(() => z.object({ path: z.string(), length: z.number().min(0.5).max(30).default(1) }).parse(req.body));
     if (!ctx.media.canMeasureShots) throw new BadRequest("Не установлен OpenCV: см. README, раздел про монтаж");
-    const dir = join(ctx.config.dataDir, "work");
-    mkdirSync(dir, { recursive: true });
-    const stats = (await ctx.media.shots(clipPath(ctx, body.path), dir))!;
-    res.json({ stats, steady: steadyStretches(stats, body.length) });
+    const clip = clipPath(ctx, body.path);
+    const work = join(ctx.config.dataDir, "work");
+    mkdirSync(work, { recursive: true });
+    // A folder of its own: two clips measured at once must not read each other's small copy.
+    const dir = mkdtempSync(join(work, "shots-"));
+    try {
+      const stats = (await ctx.media.shots(clip, dir))!;
+      res.json({ stats, steady: steadyStretches(stats, body.length) });
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 }

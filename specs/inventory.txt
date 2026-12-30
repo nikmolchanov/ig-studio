@@ -504,6 +504,7 @@ test: test/metrics.test.ts › rankPosts › ranks by outlier multiple of views 
 test: test/montage-routes.test.ts › montage routes › MON-02 reuses every piece on the next render and after a row moves along the grid
 test: test/montage-routes.test.ts › montage routes › MON-03 MON-04 cuts lossless ProRes, a landscape clip cropped around its centre
 test: test/montage-routes.test.ts › montage routes › MON-05 encodes HEVC when asked, and refuses another codec
+test: test/montage-routes.test.ts › montage routes › MON-06 measures two clips at once without mixing them up, and leaves no copies behind
 test: test/montage-routes.test.ts › montage routes › MON-06 reports how steady a footage clip is, and says when OpenCV is missing
 test: test/montage-routes.test.ts › montage routes › MON-07 fails a reel whose frames do not add up, and says so
 test: test/montage-routes.test.ts › montage routes › MON-07 renders in the background: cuts each piece, encodes the reel once and checks its frames

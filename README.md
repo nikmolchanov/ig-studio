@@ -186,12 +186,15 @@ A project is a folder `data/montage/<name>/` with:
 
 Masters land in `data/montage/<name>/out/<name>_4k_vN.mp4` and are never overwritten. API: `GET /api/montage` (projects and the job), `POST /api/montage/<name>/render` with `{"codec":"h264"}` or `"hevc"` (one render at a time), `GET /api/montage/<name>/render` (progress: pieces cut and reused). There is no page for it yet; Claude and scripts use the routes. Choosing the shots stays with you and Claude; the app builds what the list says.
 
-**Steadiness of a clip:** `POST /api/montage/shots` with `{"path": "...", "length": 1}` returns, every half second, the camera's rotation in °/s, the movement and hard cuts, and the stretches without turning or cuts that last at least `length` seconds, longest first. It is measured by OpenCV (`scripts/shots.py`) on a 320 px copy made by the graphics chip. Install it once:
+**Steadiness of a clip:** `POST /api/montage/shots` with `{"path": "...", "length": 1}` returns, every half second, the camera's rotation in °/s, the movement and hard cuts, and the stretches without turning or cuts that last at least `length` seconds, longest first. It is measured by OpenCV (`scripts/shots.py`) on a 320 px copy made by the graphics chip. Install it once, for the same processor type as your node:
 
 ```bash
-python3 -m venv ~/.local/share/ig-tools/opencv-venv
-~/.local/share/ig-tools/opencv-venv/bin/pip install opencv-python-headless
+ARCH=$(node -p "process.arch === 'x64' ? 'x86_64' : 'arm64'")
+arch -$ARCH python3 -m venv ~/.local/share/ig-tools/opencv-venv
+arch -$ARCH ~/.local/share/ig-tools/opencv-venv/bin/python -m pip install --only-binary=:all: opencv-python-headless
 ```
+
+`arch` matters on Apple silicon with an Intel node (Homebrew in `/usr/local`): such a node starts a universal Python in Intel mode, and there the arm64 libraries that a plain `pip install` picks do not load ("Error importing numpy").
 
 Without it the route says OpenCV is missing, and everything else works. Details: MON-01…07 in [specs/montage/spec.md](specs/montage/spec.md).
 

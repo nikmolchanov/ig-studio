@@ -188,4 +188,14 @@ describe("montage routes", () => {
     await none.useFootage();
     expect((await request(none.app).post("/api/montage/shots").send({ path: join(none.footage, "wide.mp4") }).expect(400)).body.error).toContain("OpenCV");
   });
+
+  it("MON-06 measures two clips at once without mixing them up, and leaves no copies behind", async () => {
+    const s = setup({ opencv: true });
+    await s.useFootage();
+    const measure = (clip: string) => request(s.app).post("/api/montage/shots").send({ path: join(s.footage, clip) }).expect(200);
+    await Promise.all([measure("wide.mp4"), measure("tall.mp4")]);
+    const copies = s.runs.filter(([bin, args]) => bin === "ffmpeg" && args.at(-1)!.endsWith("shots.mp4")).map(([, args]) => args.at(-1));
+    expect(new Set(copies).size).toBe(2);
+    expect(readdirSync(join(s.dir, "work"))).toEqual([]);
+  });
 });
